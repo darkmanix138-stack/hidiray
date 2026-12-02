@@ -5,9 +5,10 @@ __pycache__/
 *$py.class
 *.egg-info/
 
-# PyInstaller build artifacts
+# PyInstaller build artifacts (keep final dist/HidiRay.exe for direct download)
 build/
-dist/
+dist/*
+!dist/HidiRay.exe
 *.spec
 
 # Runtime data, local DB, and downloaded proxy cores / geo assets
