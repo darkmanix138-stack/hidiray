@@ -8,7 +8,7 @@
 [![Cores](https://img.shields.io/badge/Cores-Xray--core%20%2B%20sing--box-10b981?style=for-the-badge)](#ویژگیهای-کلیدی)
 [![Languages](https://img.shields.io/badge/UI-فارسی%20(RTL)%20%7C%20English%20(LTR)-6366f1?style=for-the-badge)](#ویژگیهای-کلیدی)
 
-### ⬇️ [دانلود مستقیم نسخه اجرایی ویندوز (HidiRay.exe)](https://github.com/darkmanix138-stack/hidiray/raw/main/dist/HidiRay.exe)
+### ⬇️ [دانلود مستقیم نسخه اجرایی ویندوز (HidiRay.exe — Releases)](https://github.com/darkmanix138-stack/hidiray/releases/latest)
 
 </div>
 
@@ -68,7 +68,7 @@
 ## دانلود و اجرای سریع (Download)
 
 ### روش ۱: اجرای مستقیم فایل EXE (پیشنهادی)
-1. فایل تک‌نسخه‌ای **[dist/HidiRay.exe](https://github.com/darkmanix138-stack/hidiray/raw/main/dist/HidiRay.exe)** را دانلود و اجرا کنید (نیازی به نصب Python ندارد).
+1. فایل تک‌نسخه‌ای **[HidiRay.exe](https://github.com/darkmanix138-stack/hidiray/releases/latest)** را از بخش **Releases** دانلود و اجرا کنید (نیازی به نصب Python ندارد).
 2. در اولین اجرا، اگر هسته‌های `xray.exe` یا `sing-box.exe` نصب نبودند، از تب **«هسته‌ها و ابزار»** با یک کلیک دانلود می‌شوند.
 
 ### روش ۲: اجرا از سورس کد (Python 3.11+)
