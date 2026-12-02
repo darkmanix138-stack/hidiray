@@ -40,6 +40,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "test_url": "https://www.gstatic.com/generate_204",
     "log_level": "warning",
     "close_to_tray": True,
+    "start_with_windows": False,
     "auto_connect": False,
     "auto_reconnect": True,
     "custom_xray_path": "",

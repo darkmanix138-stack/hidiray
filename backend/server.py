@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 import qrcode
 
-from backend import __version__
+from backend import __author__, __github__, __version__
 from backend.config_builder import (
     build_singbox_config,
     build_xray_config,
@@ -40,9 +40,11 @@ from backend.subscriptions import fetch_subscription
 from backend.sysproxy import (
     browse_exe_file,
     get_clipboard_text,
+    get_start_with_windows,
     list_running_apps,
     relaunch_as_admin,
     set_clipboard_text,
+    set_start_with_windows,
 )
 from backend.tester import (
     batch_real_delay,
@@ -142,8 +144,11 @@ class HidiRayApp:
 
     def get_bootstrap(self) -> dict[str, Any]:
         settings = self.db.get_settings()
+        settings["start_with_windows"] = get_start_with_windows()
         return {
             "version": __version__,
+            "author": __author__,
+            "github": __github__,
             "state": self.core.get_state(),
             "settings": settings,
             "subscriptions": self.db.list_subscriptions(),
@@ -579,7 +584,9 @@ def _make_handler(app: HidiRayApp):
                     self._send_json(app.core.get_state())
                     return
                 if path == "/api/settings":
-                    self._send_json(app.db.get_settings())
+                    st = app.db.get_settings()
+                    st["start_with_windows"] = get_start_with_windows()
+                    self._send_json(st)
                     return
                 if path == "/api/subscriptions":
                     self._send_json(app.db.list_subscriptions())
@@ -942,6 +949,16 @@ def _make_handler(app: HidiRayApp):
                     self._send_json({"ok": ok})
                     return
 
+                if path == "/api/system/open-url":
+                    import webbrowser
+                    u = str(body.get("url") or "").strip()
+                    if u.startswith(("https://", "http://")):
+                        webbrowser.open(u)
+                        self._send_json({"ok": True})
+                    else:
+                        self._send_json({"error": "Invalid URL"}, 400)
+                    return
+
                 if path == "/api/backup/import":
                     counts = app.db.import_backup(body)
                     app.broadcast("refresh", {"scope": "all"})
@@ -959,7 +976,10 @@ def _make_handler(app: HidiRayApp):
                 body = self._read_json()
 
                 if path == "/api/settings":
+                    if "start_with_windows" in body:
+                        set_start_with_windows(bool(body["start_with_windows"]))
                     updated = app.db.update_settings(body)
+                    updated["start_with_windows"] = get_start_with_windows()
                     app._notify_tray()
                     self._send_json(updated)
                     return

@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
+from backend.config_builder import scan_geodat_codes
 from backend.paths import ASSETS_DIR, CORES_DIR, ensure_dirs
 
 USER_AGENT = "HidiRay/1.0 (+https://github.com/hidiray)"
@@ -84,6 +85,8 @@ class CoreDownloader:
         sb_path = self.get_core_path("sing-box", str(settings.get("custom_singbox_path") or ""))
         geoip_path = ASSETS_DIR / "geoip.dat"
         geosite_path = ASSETS_DIR / "geosite.dat"
+        geoip_valid = scan_geodat_codes(geoip_path) is not None
+        geosite_valid = scan_geodat_codes(geosite_path) is not None
         return {
             "xray": {
                 "installed": bool(xray_path),
@@ -98,32 +101,41 @@ class CoreDownloader:
                 "download": self.download_state["sing-box"],
             },
             "geo": {
-                "geoip": geoip_path.is_file(),
-                "geosite": geosite_path.is_file(),
-                "geoip_size": geoip_path.stat().st_size if geoip_path.is_file() else 0,
-                "geosite_size": geosite_path.stat().st_size if geosite_path.is_file() else 0,
+                "geoip": geoip_valid,
+                "geosite": geosite_valid,
+                "geoip_size": geoip_path.stat().st_size if geoip_valid else 0,
+                "geosite_size": geosite_path.stat().st_size if geosite_valid else 0,
                 "download": self.download_state["geo"],
             },
         }
 
     def _download_file(self, url: str, dest: Path, state_key: str, label: str = "") -> None:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            total = int(resp.headers.get("Content-Length") or 0)
-            downloaded = 0
-            tmp = dest.with_suffix(dest.suffix + ".part")
-            with open(tmp, "wb") as f:
-                while True:
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    f.write(chunk)
-                    downloaded += len(chunk)
-                    if total > 0:
-                        pct = min(99, int(downloaded * 100 / total))
-                        self.download_state[state_key]["progress"] = pct
-                        self.download_state[state_key]["message"] = f"{label} ({pct}%)"
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        try:
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                downloaded = 0
+                with open(tmp, "wb") as f:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        downloaded += len(chunk)
+                        if total > 0:
+                            pct = min(99, int(downloaded * 100 / total))
+                            self.download_state[state_key]["progress"] = pct
+                            self.download_state[state_key]["message"] = f"{label} ({pct}%)"
+            if downloaded < 1024 or (total > 0 and downloaded < total):
+                raise RuntimeError(f"Incomplete download ({downloaded}/{total} bytes)")
             tmp.replace(dest)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+            raise
 
     def start_download_core(self, core_name: str, on_done: Callable[[], None] | None = None) -> bool:
         if core_name not in ("xray", "sing-box"):
@@ -172,15 +184,29 @@ class CoreDownloader:
                         fname = os.path.basename(member.filename).lower()
                         if core_name == "xray":
                             if fname == "xray.exe":
-                                with zf.open(member) as src, open(CORES_DIR / "xray.exe", "wb") as dst:
+                                tmp_exe = CORES_DIR / "xray.exe.part"
+                                with zf.open(member) as src, open(tmp_exe, "wb") as dst:
                                     shutil.copyfileobj(src, dst)
+                                tmp_exe.replace(CORES_DIR / "xray.exe")
                             elif fname in ("geoip.dat", "geosite.dat"):
-                                with zf.open(member) as src, open(ASSETS_DIR / fname, "wb") as dst:
+                                # Never overwrite an already-valid Iran geo file with upstream v2fly one
+                                target_geo = ASSETS_DIR / fname
+                                existing_codes = scan_geodat_codes(target_geo)
+                                if existing_codes and "IR" in existing_codes:
+                                    continue
+                                tmp_geo = target_geo.with_suffix(".dat.part")
+                                with zf.open(member) as src, open(tmp_geo, "wb") as dst:
                                     shutil.copyfileobj(src, dst)
+                                if scan_geodat_codes(tmp_geo) is not None:
+                                    tmp_geo.replace(target_geo)
+                                else:
+                                    tmp_geo.unlink(missing_ok=True)
                         elif core_name == "sing-box":
                             if fname == "sing-box.exe":
-                                with zf.open(member) as src, open(CORES_DIR / "sing-box.exe", "wb") as dst:
+                                tmp_exe = CORES_DIR / "sing-box.exe.part"
+                                with zf.open(member) as src, open(tmp_exe, "wb") as dst:
                                     shutil.copyfileobj(src, dst)
+                                tmp_exe.replace(CORES_DIR / "sing-box.exe")
                 try:
                     zip_path.unlink(missing_ok=True)
                 except Exception:

@@ -15,6 +15,9 @@
 
   const S = {
     view: "home",
+    version: "1.1.0",
+    author: "DarkManix",
+    github: "https://github.com/darkmanix138-stack/hidiray",
     state: { status: "disconnected", proxy_mode: "system", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },
     settings: {},
     subscriptions: [],
@@ -67,6 +70,9 @@
 
   async function reloadBootstrap() {
     const data = await window.API.get("/api/bootstrap");
+    S.version = data.version || S.version;
+    S.author = data.author || S.author;
+    S.github = data.github || S.github;
     S.state = data.state || S.state;
     S.settings = data.settings || {};
     S.subscriptions = data.subscriptions || [];
@@ -395,6 +401,10 @@
       window.Modals.openSmartImport(async () => {
         await refreshLists();
       });
+    const creditBtn = document.getElementById("btnCreatorCredit");
+    if (creditBtn) {
+      creditBtn.onclick = () => window.API.post("/api/system/open-url", { url: S.github }).catch(() => {});
+    }
 
     // Global Keyboard Shortcuts (v2rayN power-user feel!)
     document.addEventListener("keydown", (e) => {
@@ -2331,6 +2341,13 @@
             <label class="switch"><input type="checkbox" id="stTray" ${st.close_to_tray ? "checked" : ""}><span class="switch-slider"></span></label>
           </div>
           <div class="setting-row">
+            <div>
+              <div class="setting-label">${window.t("setStartWithWin")}</div>
+              <div class="setting-hint">${window.t("setStartWithWinHint")}</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="stStartWin" ${st.start_with_windows ? "checked" : ""}><span class="switch-slider"></span></label>
+          </div>
+          <div class="setting-row">
             <div><div class="setting-label">${window.t("setAutoConnect")}</div></div>
             <label class="switch"><input type="checkbox" id="stAutoConn" ${st.auto_connect ? "checked" : ""}><span class="switch-slider"></span></label>
           </div>
@@ -2459,6 +2476,19 @@
             <button class="btn btn-primary btn-sm" id="btnImportBackup">${window.t("importBackup")}</button>
           </div>
         </div>
+
+        <!-- About & Creator -->
+        <div class="card about-card" style="grid-column:1/-1">
+          <div class="about-left">
+            <div class="about-title">✨ ${window.t("secAbout")}</div>
+            <div class="about-meta">
+              <span>${window.t("aboutCreatorLabel")}: <strong class="about-author ltr">${window.FMT.esc(S.author)} (darkmanix138-stack)</strong></span>
+              <span class="badge proto-vless ltr">v${window.FMT.esc(S.version)}</span>
+            </div>
+            <div class="about-desc">${window.t("aboutDesc")}</div>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="btnOpenGithub">🌐 ${window.t("aboutGithubBtn")}</button>
+        </div>
       </div>
     `;
 
@@ -2468,8 +2498,11 @@
       btn.onclick = () => selectTheme(btn.dataset.stTheme);
     });
     document.getElementById("stTray").onchange = (e) => saveSetting({ close_to_tray: e.target.checked });
+    document.getElementById("stStartWin").onchange = (e) => saveSetting({ start_with_windows: e.target.checked });
     document.getElementById("stAutoConn").onchange = (e) => saveSetting({ auto_connect: e.target.checked });
     document.getElementById("stAutoReconn").onchange = (e) => saveSetting({ auto_reconnect: e.target.checked });
+    const ghBtn = document.getElementById("btnOpenGithub");
+    if (ghBtn) ghBtn.onclick = () => window.API.post("/api/system/open-url", { url: S.github }).catch(() => {});
     document.getElementById("stSocks").onchange = (e) => saveSetting({ socks_port: Number(e.target.value) || 10808 });
     document.getElementById("stHttp").onchange = (e) => saveSetting({ http_port: Number(e.target.value) || 10809 });
     document.getElementById("stLan").onchange = (e) => saveSetting({ allow_lan: e.target.checked });

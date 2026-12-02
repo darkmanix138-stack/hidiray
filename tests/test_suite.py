@@ -21,6 +21,7 @@ from backend.config_builder import (
     build_xray_config,
     choose_core,
     normalize_rule_input,
+    scan_geodat_codes,
 )
 from backend.database import Database
 from backend.parsers import (
@@ -33,7 +34,8 @@ from backend.parsers import (
 )
 from backend.server import HidiRayApp, start_server
 from backend.subscriptions import parse_profile_title, parse_userinfo_header
-from backend.sysproxy import get_system_proxy_state, list_running_apps, set_clipboard_text
+from backend.sysproxy import get_start_with_windows, get_system_proxy_state, list_running_apps, set_clipboard_text
+from backend.taskbar import ensure_taskbar_icons
 
 
 class TestParsers(unittest.TestCase):
@@ -228,6 +230,37 @@ class TestConfigBuilder(unittest.TestCase):
         # Verify running apps enumerator works cleanly on Windows
         apps = list_running_apps()
         self.assertIsInstance(apps, list)
+
+    def test_corrupt_geodat_and_taskbar_icons(self):
+        # Verify truncated / corrupt geosite.dat is safely detected (prevents Xray EOF crash!)
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "geosite.dat"
+            # Truncated protobuf message claiming length 5000 but only 10 bytes present
+            bad.write_bytes(b"\x0a\x88\x27\x0a\x02IR" + b"\x00" * 10)
+            self.assertIsNone(scan_geodat_codes(bad))
+
+            # Valid minimal protobuf GeoSiteList containing only CATEGORY-IR (like upstream v2fly geosite.dat)
+            inner = b"\x0a\x0bCATEGORY-IR"
+            valid_v2fly = b"\x0a" + bytes([len(inner)]) + inner + (b"\x0a\x04\x0a\x02US" * 8)
+            good = Path(td) / "geosite_v2fly.dat"
+            good.write_bytes(valid_v2fly)
+            codes = scan_geodat_codes(good)
+            self.assertIsNotNone(codes)
+            self.assertIn("CATEGORY-IR", codes)
+            self.assertNotIn("IR", codes)
+
+        # Verify disable_geo strips all geosite:/geoip: references cleanly
+        cfg = parse_uri("vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=tls&sni=a.com#Node")
+        xdoc = build_xray_config(cfg, {"routing_preset": "bypass_iran", "adblock_enabled": True}, disable_geo=True)
+        txt = json.dumps(xdoc)
+        self.assertNotIn("geosite:", txt)
+        self.assertNotIn("geoip:", txt)
+
+        # Verify Taskbar ICO icons (base, connected, overlay checkmark, overlay connecting) generate cleanly
+        icons = ensure_taskbar_icons()
+        for k in ("base", "connected", "overlay_connected", "overlay_connecting"):
+            self.assertTrue(icons[k].is_file() and icons[k].stat().st_size > 100, f"Missing taskbar icon {k}")
+        self.assertIsInstance(get_start_with_windows(), bool)
 
 
 class TestDatabaseAndServer(unittest.TestCase):

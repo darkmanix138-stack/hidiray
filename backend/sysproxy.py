@@ -12,6 +12,8 @@ if sys.platform == "win32":
     import winreg
 
 INTERNET_SETTINGS_KEY = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+STARTUP_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+STARTUP_APP_NAME = "HidiRay"
 INTERNET_OPTION_SETTINGS_CHANGED = 39
 INTERNET_OPTION_REFRESH = 37
 
@@ -85,6 +87,46 @@ def clear_system_proxy() -> bool:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, INTERNET_SETTINGS_KEY, 0, winreg.KEY_WRITE) as key:
             winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 0)
         _refresh_internet_settings()
+        return True
+    except Exception:
+        return False
+
+
+def get_start_with_windows() -> bool:
+    """Check whether HidiRay is registered to launch automatically on Windows startup."""
+    if sys.platform != "win32":
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_RUN_KEY, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, STARTUP_APP_NAME)
+            return bool(str(val).strip())
+    except FileNotFoundError:
+        return False
+    except Exception:
+        return False
+
+
+def set_start_with_windows(enabled: bool) -> bool:
+    """Enable or disable launching HidiRay automatically when Windows starts (per-user HKCU Run key)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_RUN_KEY, 0, winreg.KEY_WRITE) as key:
+            if enabled:
+                if getattr(sys, "frozen", False):
+                    cmd = f'"{os.path.abspath(sys.executable)}"'
+                else:
+                    py_exe = os.path.abspath(sys.executable)
+                    pyw = os.path.join(os.path.dirname(py_exe), "pythonw.exe")
+                    runner = pyw if os.path.isfile(pyw) else py_exe
+                    script = os.path.abspath(sys.argv[0])
+                    cmd = f'"{runner}" "{script}"'
+                winreg.SetValueEx(key, STARTUP_APP_NAME, 0, winreg.REG_SZ, cmd)
+            else:
+                try:
+                    winreg.DeleteValue(key, STARTUP_APP_NAME)
+                except FileNotFoundError:
+                    pass
         return True
     except Exception:
         return False

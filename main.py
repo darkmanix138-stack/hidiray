@@ -47,6 +47,7 @@ from backend.database import Database
 from backend.paths import LOGS_DIR, RUNTIME_DIR, ensure_dirs
 from backend.server import HidiRayApp, start_server
 from backend.sysproxy import is_admin
+from backend.taskbar import TaskbarController, set_app_user_model_id
 
 INSTANCE_FILE = RUNTIME_DIR / "instance.json"
 
@@ -156,6 +157,7 @@ def launch_edge_app_fallback(url: str, width: int = 960, height: int = 640) -> N
 
 
 def main() -> None:
+    set_app_user_model_id()
     args = parse_args()
     ensure_dirs()
     _write_startup_log(
@@ -206,6 +208,13 @@ def main() -> None:
     window_holder: dict = {"window": None}
     tray_holder: dict = {"tray": None}
     geo_timer: dict = {"timer": None}
+    taskbar = TaskbarController()
+
+    def _on_core_state_for_taskbar(event_type: str, payload: dict) -> None:
+        if event_type == "state":
+            taskbar.set_status(str(payload.get("status") or "disconnected"))
+
+    app.core.add_listener(_on_core_state_for_taskbar)
 
     def _save_window_geometry(w: int | None = None, h: int | None = None, x: int | None = None, y: int | None = None) -> None:
         win = window_holder.get("window")
@@ -250,6 +259,7 @@ def main() -> None:
             try:
                 win.show()
                 win.restore()
+                threading.Timer(0.25, lambda: taskbar.set_status(app.core.status)).start()
             except Exception:
                 pass
 
@@ -339,6 +349,17 @@ def main() -> None:
                 return False
             return True
 
+        def on_shown():
+            taskbar.attach(win)
+            taskbar.set_status(app.core.status)
+            # Re-apply once after Explorer registers the taskbar button so overlay/icon always sticks
+            def _reapply():
+                time.sleep(0.8)
+                taskbar.attach(win)
+                taskbar.set_status(app.core.status)
+            threading.Thread(target=_reapply, daemon=True).start()
+
+        win.events.shown += on_shown
         win.events.resized += on_resized
         win.events.moved += on_moved
         win.events.closing += on_closing

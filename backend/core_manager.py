@@ -183,66 +183,74 @@ class CoreManager:
             if not exe_path:
                 raise RuntimeError(f"CORE_NOT_INSTALLED:{core}")
 
-            if core == "xray":
-                cfg_doc = build_xray_config(
-                    config,
-                    settings,
-                    routing_rules=routing_rules,
-                    xray_dir=exe_path.parent,
-                    socks_port=self.active_socks_port,
-                    http_port=self.active_http_port,
-                    api_port=self.active_api_port,
+            def _spawn_core(disable_geo: bool = False):
+                if core == "xray":
+                    doc = build_xray_config(
+                        config,
+                        settings,
+                        routing_rules=routing_rules,
+                        xray_dir=exe_path.parent,
+                        socks_port=self.active_socks_port,
+                        http_port=self.active_http_port,
+                        api_port=self.active_api_port,
+                        disable_geo=disable_geo,
+                    )
+                    cpath = RUNTIME_DIR / "active_xray.json"
+                    command = [str(exe_path), "run", "-c", str(cpath)]
+                else:
+                    doc = build_singbox_config(
+                        config,
+                        settings,
+                        routing_rules=routing_rules,
+                        auto_group=auto_group,
+                        clash_api_port=self.active_clash_port,
+                    )
+                    cpath = RUNTIME_DIR / "active_singbox.json"
+                    command = [str(exe_path), "run", "-c", str(cpath)]
+
+                cpath.write_text(json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")
+                env_map = os.environ.copy()
+                env_map["XRAY_LOCATION_ASSET"] = str(ASSETS_DIR)
+                self.log("INFO", f"Starting {core} ({exe_path.name}) for [{config.get('name')}] in {self.active_proxy_mode} mode...")
+                p = subprocess.Popen(
+                    command,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    cwd=str(exe_path.parent),
+                    env=env_map,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
-                cfg_path = RUNTIME_DIR / "active_xray.json"
-                cmd = [str(exe_path), "run", "-c", str(cfg_path)]
-            else:
-                cfg_doc = build_singbox_config(
-                    config,
-                    settings,
-                    routing_rules=routing_rules,
-                    auto_group=auto_group,
-                    clash_api_port=self.active_clash_port,
-                )
-                cfg_path = RUNTIME_DIR / "active_singbox.json"
-                cmd = [str(exe_path), "run", "-c", str(cfg_path)]
-
-            cfg_path.write_text(json.dumps(cfg_doc, indent=2, ensure_ascii=False), encoding="utf-8")
-
-            env = os.environ.copy()
-            env["XRAY_LOCATION_ASSET"] = str(ASSETS_DIR)
-
-            self.log("INFO", f"Starting {core} ({exe_path.name}) for [{config.get('name')}] in {self.active_proxy_mode} mode...")
-
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                cwd=str(exe_path.parent),
-                env=env,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-
-            # Actively wait up to 3.5s for the core to bind its local HTTP port and stay alive
-            deadline = time.time() + 3.5
-            port_ready = False
-            while time.time() < deadline:
-                if proc.poll() is not None:
-                    out_bytes = proc.stdout.read() if proc.stdout else b""
-                    err_txt = out_bytes.decode("utf-8", errors="replace").strip()
-                    last_lines = " | ".join(err_txt.splitlines()[-4:]) if err_txt else f"Exit code {proc.returncode}"
-                    self.log("ERROR", f"{core} exited prematurely: {last_lines}", source=core)
-                    raise RuntimeError(f"Core failed to start: {last_lines}")
-                try:
-                    with socket.create_connection(("127.0.0.1", self.active_http_port), timeout=0.2):
-                        port_ready = True
+                dl = time.time() + 3.5
+                ready = False
+                err_out = ""
+                while time.time() < dl:
+                    if p.poll() is not None:
+                        out_b = p.stdout.read() if p.stdout else b""
+                        err_out = out_b.decode("utf-8", errors="replace").strip()
                         break
-                except OSError:
-                    time.sleep(0.12)
+                    try:
+                        with socket.create_connection(("127.0.0.1", self.active_http_port), timeout=0.2):
+                            ready = True
+                            break
+                    except OSError:
+                        time.sleep(0.12)
+                if not ready and p.poll() is not None and not err_out:
+                    out_b = p.stdout.read() if p.stdout else b""
+                    err_out = out_b.decode("utf-8", errors="replace").strip()
+                return p, doc, ready, err_out
 
-            if not port_ready and proc.poll() is not None:
-                out_bytes = proc.stdout.read() if proc.stdout else b""
-                err_txt = out_bytes.decode("utf-8", errors="replace").strip()
-                raise RuntimeError(f"Core failed to start: {err_txt[-300:]}")
+            proc, cfg_doc, port_ready, err_txt = _spawn_core(disable_geo=False)
+
+            # Ultimate self-healing fallback: if Xray failed due to corrupt/incompatible geoip/geosite.dat (e.g. EOF),
+            # automatically retry cleanly without geoip:/geosite: tags using built-in Iran regex/CIDR rules!
+            if proc.poll() is not None and core == "xray" and any(k in err_txt.lower() for k in ("geodata", "geosite", "geoip")):
+                self.log("WARNING", "Detected corrupt or incompatible geoip/geosite.dat — retrying cleanly with built-in routing rules.", source="app")
+                proc, cfg_doc, port_ready, err_txt = _spawn_core(disable_geo=True)
+
+            if proc.poll() is not None:
+                last_lines = " | ".join(err_txt.splitlines()[-4:]) if err_txt else f"Exit code {proc.returncode}"
+                self.log("ERROR", f"{core} exited prematurely: {last_lines}", source=core)
+                raise RuntimeError(f"Core failed to start: {last_lines}")
 
             with self._lock:
                 self._proc = proc

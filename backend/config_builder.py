@@ -187,14 +187,105 @@ def choose_core(
     return "xray"
 
 
-def _has_geo_assets(xray_dir: Path | None = None) -> tuple[bool, bool]:
-    """Check whether geoip.dat and geosite.dat exist in assets or xray core directory."""
-    dirs = [ASSETS_DIR, CORES_DIR]
-    if xray_dir:
-        dirs.insert(0, xray_dir)
-    has_geoip = any((d / "geoip.dat").exists() for d in dirs)
-    has_geosite = any((d / "geosite.dat").exists() for d in dirs)
-    return has_geoip, has_geosite
+_GEO_CACHE: dict[str, tuple[float, int, set[str] | None]] = {}
+
+
+def scan_geodat_codes(path: Path) -> set[str] | None:
+    """Validate protobuf integrity of geoip.dat / geosite.dat and return uppercase country codes.
+
+    Returns None if the file is missing, empty, or truncated (which would cause Xray EOF crashes).
+    """
+    if not path.is_file():
+        return None
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    if st.st_size < 32:
+        return None
+    key = str(path.resolve())
+    cached = _GEO_CACHE.get(key)
+    if cached and cached[0] == st.st_mtime and cached[1] == st.st_size:
+        return cached[2]
+
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    n = len(data)
+    codes: set[str] = set()
+    pos = 0
+    while pos < n:
+        if data[pos] != 0x0A:
+            _GEO_CACHE[key] = (st.st_mtime, st.st_size, None)
+            return None
+        pos += 1
+        msg_len = 0
+        shift = 0
+        while True:
+            if pos >= n or shift > 35:
+                _GEO_CACHE[key] = (st.st_mtime, st.st_size, None)
+                return None
+            b = data[pos]
+            pos += 1
+            msg_len |= (b & 0x7F) << shift
+            if not (b & 0x80):
+                break
+            shift += 7
+        msg_end = pos + msg_len
+        if msg_end > n:
+            # Truncated / half-downloaded .dat file -> would cause Xray EOF!
+            _GEO_CACHE[key] = (st.st_mtime, st.st_size, None)
+            return None
+        if pos < msg_end and data[pos] == 0x0A:
+            p2 = pos + 1
+            clen = 0
+            sh2 = 0
+            while p2 < msg_end and sh2 <= 21:
+                b2 = data[p2]
+                p2 += 1
+                clen |= (b2 & 0x7F) << sh2
+                if not (b2 & 0x80):
+                    break
+                sh2 += 7
+            if p2 + clen <= msg_end:
+                code = data[p2:p2 + clen].decode("ascii", errors="ignore").upper()
+                if code:
+                    codes.add(code)
+        pos = msg_end
+
+    res = codes if codes else None
+    _GEO_CACHE[key] = (st.st_mtime, st.st_size, res)
+    return res
+
+
+def _inspect_geo_assets(xray_dir: Path | None = None) -> tuple[set[str], set[str]]:
+    """Inspect the exact geoip.dat & geosite.dat Xray will load (XRAY_LOCATION_ASSET = ASSETS_DIR first).
+
+    Returns (geoip_codes, geosite_codes); empty set if missing or corrupt.
+    """
+    dirs = [ASSETS_DIR]
+    if xray_dir and xray_dir not in dirs:
+        dirs.append(xray_dir)
+    if CORES_DIR not in dirs:
+        dirs.append(CORES_DIR)
+
+    geoip_codes: set[str] = set()
+    for d in dirs:
+        p = d / "geoip.dat"
+        if p.is_file():
+            # Xray loads the FIRST file it finds in XRAY_LOCATION_ASSET; if that file is corrupt, treat as unusable!
+            geoip_codes = scan_geodat_codes(p) or set()
+            break
+
+    geosite_codes: set[str] = set()
+    for d in dirs:
+        p = d / "geosite.dat"
+        if p.is_file():
+            geosite_codes = scan_geodat_codes(p) or set()
+            break
+
+    return geoip_codes, geosite_codes
 
 
 def _split_alpn(alpn: str) -> list[str]:
@@ -402,6 +493,7 @@ def build_xray_config(
     socks_port: int | None = None,
     http_port: int | None = None,
     api_port: int = 10085,
+    disable_geo: bool = False,
 ) -> dict[str, Any]:
     """Generate a complete Xray-core JSON config."""
     listen = "0.0.0.0" if settings.get("allow_lan") else "127.0.0.1"
@@ -478,8 +570,25 @@ def build_xray_config(
             },
         })
 
-    # Routing rules
-    has_geoip, has_geosite = _has_geo_assets(xray_dir)
+    # Routing rules — inspect exact protobuf codes inside geoip.dat & geosite.dat
+    # so Xray NEVER crashes on missing/incompatible codes (e.g. upstream v2fly geosite.dat lacking 'IR') or truncated EOF!
+    if disable_geo:
+        geoip_codes, geosite_codes = set(), set()
+    else:
+        geoip_codes, geosite_codes = _inspect_geo_assets(xray_dir)
+
+    def _valid_geosite_rule(expr: str) -> bool:
+        if not expr.startswith("geosite:"):
+            return True
+        code = expr[8:].split("@", 1)[0].strip().upper()
+        return bool(code and code in geosite_codes)
+
+    def _valid_geoip_rule(expr: str) -> bool:
+        if not expr.startswith("geoip:"):
+            return True
+        code = expr[6:].strip().upper()
+        return bool(code and code in geoip_codes)
+
     rules: list[dict[str, Any]] = []
     if api_port:
         rules.append({"type": "field", "inboundTag": ["api-in"], "outboundTag": "api"})
@@ -495,18 +604,18 @@ def build_xray_config(
             continue
         items = [x.strip() for x in val.split(",") if x.strip()]
         if rtype == "domain":
-            valid = [x for x in items if not (x.startswith("geosite:") and not has_geosite)]
+            valid = [x for x in items if _valid_geosite_rule(x)]
             if valid:
                 rules.append({"type": "field", "domain": valid, "outboundTag": action})
         elif rtype == "ip":
-            valid = [x for x in items if not (x.startswith("geoip:") and not has_geoip)]
+            valid = [x for x in items if _valid_geoip_rule(x)]
             if valid:
                 rules.append({"type": "field", "ip": valid, "outboundTag": action})
         elif rtype == "port":
             rules.append({"type": "field", "port": val, "outboundTag": action})
 
-    # Ad block toggle
-    if settings.get("adblock_enabled") and has_geosite:
+    # Ad block toggle (only if validated geosite.dat contains CATEGORY-ADS-ALL)
+    if settings.get("adblock_enabled") and "CATEGORY-ADS-ALL" in geosite_codes:
         rules.append({"type": "field", "domain": ["geosite:category-ads-all"], "outboundTag": "block"})
 
     preset = str(settings.get("routing_preset", "bypass_iran")).lower()
@@ -516,17 +625,21 @@ def build_xray_config(
     ]
     if preset == "bypass_iran":
         ir_domains = ["regexp:\\.ir$", "domain:ir", "domain:shaparak.ir", "domain:digikala.com", "domain:aparat.com", "domain:divar.ir", "domain:snapp.ir"]
-        if has_geosite:
+        if "IR" in geosite_codes:
             ir_domains.insert(0, "geosite:ir")
+        elif "CATEGORY-IR" in geosite_codes:
+            ir_domains.insert(0, "geosite:category-ir")
+        if "PRIVATE" in geosite_codes:
             ir_domains.append("geosite:private")
         rules.append({"type": "field", "domain": ir_domains, "outboundTag": "direct"})
         ir_ips = list(private_ips)
-        if has_geoip:
+        if "IR" in geoip_codes:
             ir_ips.insert(0, "geoip:ir")
+        if "PRIVATE" in geoip_codes:
             ir_ips.append("geoip:private")
         rules.append({"type": "field", "ip": ir_ips, "outboundTag": "direct"})
     elif preset == "bypass_lan":
-        lan_ips = ["geoip:private"] if has_geoip else private_ips
+        lan_ips = ["geoip:private"] if "PRIVATE" in geoip_codes else private_ips
         rules.append({"type": "field", "ip": lan_ips, "outboundTag": "direct"})
     elif preset == "direct":
         rules.append({"type": "field", "port": "0-65535", "outboundTag": "direct"})
