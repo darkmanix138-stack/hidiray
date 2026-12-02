@@ -1,0 +1,28 @@
+# Python & Virtual Environment
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+
+# Runtime data, local DB, and downloaded proxy cores / geo assets
+data/cores/
+data/assets/
+data/runtime/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+*.db
+*.db-wal
+*.db-shm
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

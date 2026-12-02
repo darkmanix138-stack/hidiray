@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HidiRay — Proxy Client</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles/app.css" />
+</head>
+<body>
+  <canvas id="bg3dCanvas" class="bg-3d-canvas" aria-hidden="true"></canvas>
+  <div id="app" class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="hrGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                <stop style="stop-color:var(--accent)"/>
+                <stop offset="1" style="stop-color:var(--accent-2)"/>
+              </linearGradient>
+            </defs>
+            <rect width="36" height="36" rx="11" fill="url(#hrGrad)"/>
+            <path d="M11 10V26M25 10V26M11 18H25" stroke="white" stroke-width="2.8" stroke-linecap="round"/>
+            <circle cx="18" cy="18" r="3" fill="#0b0f17"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">HidiRay</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navList">
+        <button class="nav-item active" data-view="home">
+          <span class="nav-icon" data-icon="home"></span>
+          <span data-i18n="navHome">خانه</span>
+        </button>
+        <button class="nav-item" data-view="subscriptions">
+          <span class="nav-icon" data-icon="subs"></span>
+          <span data-i18n="navSubs">اشتراک‌ها</span>
+          <span class="nav-badge" id="badgeSubs">0</span>
+        </button>
+        <button class="nav-item" data-view="configs">
+          <span class="nav-icon" data-icon="configs"></span>
+          <span data-i18n="navConfigs">کانفیگ‌ها</span>
+          <span class="nav-badge" id="badgeConfigs">0</span>
+        </button>
+        <button class="nav-item" data-view="bypass">
+          <span class="nav-icon" data-icon="shield"></span>
+          <span data-i18n="navBypass">بلاک و استثنا</span>
+          <span class="nav-badge" id="badgeBypass">0</span>
+        </button>
+        <button class="nav-item" data-view="routing">
+          <span class="nav-icon" data-icon="routing"></span>
+          <span data-i18n="navRouting">مسیریابی</span>
+        </button>
+        <button class="nav-item" data-view="cores">
+          <span class="nav-icon" data-icon="cores"></span>
+          <span data-i18n="navCores">هسته‌ها</span>
+          <span class="nav-dot" id="coreWarnDot" data-i18n-title="coreWarnTip"></span>
+        </button>
+        <button class="nav-item" data-view="logs">
+          <span class="nav-icon" data-icon="logs"></span>
+          <span data-i18n="navLogs">لاگ‌ها</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <span class="nav-icon" data-icon="settings"></span>
+          <span data-i18n="navSettings">تنظیمات</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-mini" id="sidebarStatus">
+          <span class="status-dot" id="sidebarDot"></span>
+          <span class="status-mini-text" id="sidebarStatusText" data-i18n="disconnected">قطع</span>
+        </div>
+        <div class="sidebar-toggles">
+          <!-- Vivid Circular Theme Orb Trigger + Floating Labeled 3x3 Theme Picker -->
+          <div class="theme-orb-wrap" id="themeOrbWrap">
+            <button class="theme-orb-trigger" id="btnThemeOrb" data-i18n-title="themeToggleTip" aria-label="Themes">
+              <span class="orb-inner" id="activeOrbInner"></span>
+              <span class="orb-trigger-name" id="activeThemeLabel">زمردی ۳D</span>
+              <span class="orb-trigger-caret">▴</span>
+            </button>
+            <div class="theme-orb-popover hidden" id="themeOrbMenu">
+              <div class="orb-popover-title" data-i18n="setTheme">پوسته ظاهری</div>
+              <div class="orb-popover-ring" id="themeSwatches">
+                <button class="orb-slot" data-theme-pick="dark">
+                  <span class="orb-choice" style="--sw1:#6ee7b7;--sw3:#10b981;--sw2:#0d9488;--swglow:rgba(16,185,129,0.55)"></span>
+                  <span class="orb-label" data-i18n="themeDark">زمردی ۳D</span>
+                </button>
+                <button class="orb-slot" data-theme-pick="cyber">
+                  <span class="orb-choice" style="--sw1:#67e8f9;--sw3:#a855f7;--sw2:#ec4899;--swglow:rgba(168,85,247,0.58)"></span>
+                  <span class="orb-label" data-i18n="themeCyber">نئون سایبری</span>
+                </button>
+                <button class="orb-slot" data-theme-pick="matrix">
+                  <span class="orb-choice" style="--sw1:#bbf7d0;--sw3:#22c55e;--sw2:#15803d;--swglow:rgba(34,197,94,0.6)"></span>
+                  <span class="orb-label" data-i18n="themeMatrix">ماتریکس ۳D</span>
+                </button>
+                <button class="orb-slot" data-theme-pick="galaxy">
+                  <span class="orb-choice" style="--sw1:#c7d2fe;--sw3:#818cf8;--sw2:#f472b6;--swglow:rgba(129,140,248,0.58)"></span>
+                  <span class="orb-label" data-i18n="themeGalaxy">کهکشان ۳D</span>
+                </button>
+                <button class="orb-slot" data-theme-pick="ocean">
+                  <span class="orb-choice" style="--sw1:#a5f3fc;--sw3:#06b6d4;--sw2:#1d4ed8;--swglow:rgba(6,182,212,0.58)"></span>
+                  <span class="orb-label" data-i18n="themeOcean">اقیانوس ۳D</span>
+                </button>
+                <button class="orb-slot" data-theme-pick="nord">
+                  <span class="orb-choice" style="--sw1:#e0f2fe;--sw3:#38bdf8;--sw2:#3b82f6;--swglow:rgba(56,189,248,0.55)"></span>
+                  <span class="orb-label" data-i18n="themeNord">شفق نوردیک</span>
+                </button>
+                <button class="orb-slot" data-theme-pick="sunset">
+                  <span class="orb-choice" style="--sw1:#fde047;--sw3:#f97316;--sw2:#e11d48;--swglow:rgba(249,115,22,0.58)"></span>
+                  <span class="orb-label" data-i18n="themeSunset">غروب آتشین</span>
+                </button>
+                <button class="orb-slot" data-theme-pick="amoled">
+                  <span class="orb-choice orb-amoled" style="--sw1:#34d399;--sw3:#0f172a;--sw2:#020409;--swglow:rgba(52,211,153,0.6)"></span>
+                  <span class="orb-label" data-i18n="themeAmoled">فضایی OLED</span>
+                </button>
+                <button class="orb-slot" data-theme-pick="light">
+                  <span class="orb-choice orb-light" style="--sw1:#ffffff;--sw3:#bae6fd;--sw2:#34d399;--swglow:rgba(56,189,248,0.5)"></span>
+                  <span class="orb-label" data-i18n="themeLight">روشن شیشه‌ای</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button class="pill-btn lang-pill-btn" id="btnLangToggle" title="Switch Language / تغییر زبان">
+            <span id="langToggleLabel">EN</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main workspace -->
+    <div class="main-area">
+      <!-- Topbar -->
+      <header class="topbar">
+        <div class="topbar-title-group">
+          <h1 class="page-title" id="pageTitle" data-i18n="navHome">خانه</h1>
+          <span class="core-chip" id="topbarCoreChip" style="display:none;"></span>
+        </div>
+
+        <div class="topbar-actions">
+          <!-- Proxy Mode Segmented Control -->
+          <div class="segmented" id="modeSegment" role="group">
+            <button class="seg-btn active" data-mode="system" data-i18n="modeSystem">پروکسی سیستم</button>
+            <button class="seg-btn" data-mode="tun" data-i18n="modeTun">TUN (VPN)</button>
+            <button class="seg-btn" data-mode="manual" data-i18n="modeManual">فقط پورت</button>
+          </div>
+
+          <button class="btn btn-secondary btn-sm" id="btnQuickClip" data-i18n-title="importClipTip">
+            <span class="btn-ic" data-icon="clipboard"></span>
+            <span data-i18n="importClipboard">از کلیپ‌بورد</span>
+          </button>
+
+          <button class="btn btn-primary btn-sm" id="btnQuickAdd">
+            <span class="btn-ic" data-icon="plus"></span>
+            <span data-i18n="quickAdd">افزودن</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Dynamic View Container -->
+      <main class="content-scroll" id="viewContainer"></main>
+    </div>
+  </div>
+
+  <!-- Modal Root -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div id="modalDialog" class="modal-dialog" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- Context Menu Root -->
+  <div id="contextMenu" class="context-menu hidden"></div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/js/i18n.js"></script>
+  <script src="/js/flags.js"></script>
+  <script src="/js/bg3d.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/charts.js"></script>
+  <script src="/js/components.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

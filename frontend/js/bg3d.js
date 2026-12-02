@@ -1,0 +1,796 @@
+/* High-Detail Interactive 3D Canvas Background Engine — 9 Unique 3D Scenes (1 per Theme) */
+(function () {
+  class Background3D {
+    constructor() {
+      this.canvas = null;
+      this.ctx = null;
+      this.theme = "dark";
+      this.w = 0;
+      this.h = 0;
+      this.t = 0;
+      this.mx = 0;
+      this.my = 0;
+      this.tx = 0;
+      this.ty = 0;
+      this.raf = null;
+      this._initGeometry();
+    }
+
+    _initGeometry() {
+      // 1. Detailed Geodesic Sphere + Satellite Arcs for 'dark'
+      this.globePts = [];
+      const latSteps = 12;
+      const lonSteps = 22;
+      for (let i = 1; i < latSteps; i++) {
+        const phi = (Math.PI * i) / latSteps;
+        for (let j = 0; j < lonSteps; j++) {
+          const theta = (Math.PI * 2 * j) / lonSteps;
+          this.globePts.push({
+            x: Math.sin(phi) * Math.cos(theta),
+            y: Math.cos(phi),
+            z: Math.sin(phi) * Math.sin(theta),
+            lat: i,
+            lon: j,
+            beacon: (i * 7 + j * 13) % 19 === 0,
+          });
+        }
+      }
+      this.globeLonSteps = lonSteps;
+      this.globeLatSteps = latSteps;
+
+      // 2. Floating 3D polyhedra / crystals / cubes
+      this.shapes = Array.from({ length: 16 }, (_, idx) => ({
+        x: (Math.random() - 0.5) * 1050,
+        y: (Math.random() - 0.5) * 600,
+        z: 140 + Math.random() * 620,
+        size: 22 + Math.random() * 44,
+        rx: Math.random() * Math.PI * 2,
+        ry: Math.random() * Math.PI * 2,
+        vx: (Math.random() - 0.5) * 0.009,
+        vy: (Math.random() - 0.5) * 0.011,
+        phase: Math.random() * Math.PI * 2,
+        kind: idx % 3,
+      }));
+
+      // 3. 3D Starfield / Embers / Bubbles / Snowflakes
+      this.particles = Array.from({ length: 180 }, (_, idx) => ({
+        x: (Math.random() - 0.5) * 1500,
+        y: (Math.random() - 0.5) * 950,
+        z: 40 + Math.random() * 980,
+        r: 0.9 + Math.random() * 2.5,
+        hue: Math.random(),
+        speed: 0.5 + Math.random() * 1.6,
+        phase: idx * 0.37,
+      }));
+
+      // 4. 3D Logarithmic Spiral Galaxy Stars for 'galaxy'
+      this.galaxyStars = Array.from({ length: 320 }, (_, i) => {
+        const arm = i % 4;
+        const dist = Math.pow(Math.random(), 0.72) * 460;
+        const twist = dist * 0.0135 + (arm * Math.PI) / 2;
+        const scatter = (Math.random() - 0.5) * (24 + dist * 0.22);
+        return {
+          x: Math.cos(twist) * dist + scatter,
+          y: (Math.random() - 0.5) * (18 + dist * 0.08),
+          z: Math.sin(twist) * dist + (Math.random() - 0.5) * (24 + dist * 0.22),
+          size: 0.9 + Math.random() * 2.3,
+          colorPick: i % 3,
+          twinkle: Math.random() * Math.PI * 2,
+        };
+      });
+
+      // 5. 3D Matrix Cyber Rain Streams for 'matrix'
+      this.matrixStreams = Array.from({ length: 58 }, () => ({
+        x: (Math.random() - 0.5) * 1300,
+        y: (Math.random() - 0.5) * 800,
+        z: 60 + Math.random() * 840,
+        len: 45 + Math.random() * 110,
+        speed: 2.2 + Math.random() * 3.8,
+        bright: Math.random() > 0.65,
+      }));
+    }
+
+    mount(canvasEl) {
+      this.canvas = canvasEl;
+      this.ctx = canvasEl.getContext("2d");
+      this._resize();
+      window.addEventListener("resize", () => this._resize());
+      window.addEventListener("mousemove", (e) => {
+        if (!this.w || !this.h) return;
+        this.tx = (e.clientX / this.w - 0.5) * 2;
+        this.ty = (e.clientY / this.h - 0.5) * 2;
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) this.stop();
+        else this.start();
+      });
+      this.start();
+    }
+
+    setTheme(theme) {
+      this.theme = theme || "dark";
+    }
+
+    _resize() {
+      if (!this.canvas) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+      this.w = window.innerWidth;
+      this.h = window.innerHeight;
+      this.canvas.width = Math.floor(this.w * dpr);
+      this.canvas.height = Math.floor(this.h * dpr);
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    start() {
+      if (this.raf) return;
+      const tick = () => {
+        this.t += 0.012;
+        this.mx += (this.tx - this.mx) * 0.045;
+        this.my += (this.ty - this.my) * 0.045;
+        this._render();
+        this.raf = requestAnimationFrame(tick);
+      };
+      this.raf = requestAnimationFrame(tick);
+    }
+
+    stop() {
+      if (this.raf) {
+        cancelAnimationFrame(this.raf);
+        this.raf = null;
+      }
+    }
+
+    _rot3D(x, y, z, ax, ay) {
+      const cy = Math.cos(ay), sy = Math.sin(ay);
+      const x1 = x * cy - z * sy;
+      const z1 = x * sy + z * cy;
+      const cx = Math.cos(ax), sx = Math.sin(ax);
+      const y2 = y * cx - z1 * sx;
+      const z2 = y * sx + z1 * cx;
+      return [x1, y2, z2];
+    }
+
+    _proj(x, y, z, fov = 540, cx = this.w * 0.5, cy = this.h * 0.5) {
+      const d = fov / Math.max(35, z + fov);
+      return [cx + x * d, cy + y * d, d];
+    }
+
+    _drawPoly(ctx, shape, type, strokeColor, faceFill, dotColor) {
+      const s = shape.size;
+      let verts, edges, faces;
+      if (type === "octa") {
+        verts = [[0,-s,0],[s,0,0],[0,0,s],[-s,0,0],[0,0,-s],[0,s,0]];
+        edges = [[0,1],[0,2],[0,3],[0,4],[5,1],[5,2],[5,3],[5,4],[1,2],[2,3],[3,4],[4,1]];
+        faces = [[0,1,2],[0,2,3],[5,2,1],[5,3,2]];
+      } else if (type === "pyramid") {
+        const h = s * 0.85;
+        verts = [[0,-s,0],[-h,h*0.7,-h],[h,h*0.7,-h],[h,h*0.7,h],[-h,h*0.7,h]];
+        edges = [[0,1],[0,2],[0,3],[0,4],[1,2],[2,3],[3,4],[4,1]];
+        faces = [[0,1,2],[0,2,3],[0,3,4]];
+      } else {
+        const h = s * 0.68;
+        verts = [
+          [-h,-h,-h],[h,-h,-h],[h,h,-h],[-h,h,-h],
+          [-h,-h,h],[h,-h,h],[h,h,h],[-h,h,h],
+        ];
+        edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+        faces = [[4,5,6,7],[0,1,5,4]];
+      }
+
+      const ax = shape.rx + this.t * (0.35 + shape.vx * 22) + this.my * 0.4;
+      const ay = shape.ry + this.t * (0.45 + shape.vy * 22) + this.mx * 0.4;
+      const floatY = Math.sin(this.t * 1.15 + shape.phase) * 26;
+
+      const pts = verts.map(([vx, vy, vz]) => {
+        const [rx, ry, rz] = this._rot3D(vx, vy, vz, ax, ay);
+        return this._proj(rx + shape.x - this.mx * 45, ry + shape.y + floatY - this.my * 30, rz + shape.z);
+      });
+
+      if (faceFill) {
+        ctx.fillStyle = faceFill;
+        for (const f of faces) {
+          ctx.beginPath();
+          f.forEach((vi, k) => (k === 0 ? ctx.moveTo(pts[vi][0], pts[vi][1]) : ctx.lineTo(pts[vi][0], pts[vi][1])));
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      ctx.beginPath();
+      for (const [a, b] of edges) {
+        ctx.moveTo(pts[a][0], pts[a][1]);
+        ctx.lineTo(pts[b][0], pts[b][1]);
+      }
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.15;
+      ctx.stroke();
+
+      if (dotColor) {
+        ctx.fillStyle = dotColor;
+        for (const p of pts) {
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], Math.max(1.2, 2.5 * p[2]), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    _render() {
+      const ctx = this.ctx;
+      if (!ctx || !this.w || !this.h) return;
+      ctx.clearRect(0, 0, this.w, this.h);
+
+      switch (this.theme) {
+        case "cyber":  this._sceneCyber(ctx);  break;
+        case "matrix": this._sceneMatrix(ctx); break;
+        case "galaxy": this._sceneGalaxy(ctx); break;
+        case "ocean":  this._sceneOcean(ctx);  break;
+        case "nord":   this._sceneNord(ctx);   break;
+        case "sunset": this._sceneSunset(ctx); break;
+        case "amoled": this._sceneAmoled(ctx); break;
+        case "light":  this._sceneLight(ctx);  break;
+        default:       this._sceneDark(ctx);   break;
+      }
+    }
+
+    /* 1. DARK (Obsidian Globe 3D): High-Detail Geodesic Globe + Beacons + Orbiting Satellites */
+    _sceneDark(ctx) {
+      const cx = this.w * 0.43;
+      const cy = this.h * 0.52;
+      const radius = Math.min(this.w, this.h) * 0.44;
+      const ay = this.t * 0.25 + this.mx * 0.45;
+      const ax = 0.28 + this.my * 0.35;
+
+      // Ambient planetary core aura
+      const aura = ctx.createRadialGradient(cx, cy, radius * 0.15, cx, cy, radius * 1.45);
+      aura.addColorStop(0, "rgba(16, 185, 129, 0.18)");
+      aura.addColorStop(0.55, "rgba(6, 182, 212, 0.08)");
+      aura.addColorStop(1, "transparent");
+      ctx.fillStyle = aura;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      // Ambient background stars
+      for (const s of this.particles.slice(0, 65)) {
+        const [px, py, sc] = this._proj(s.x - this.mx * 35, s.y - this.my * 25, s.z + 250, 520, cx, cy);
+        const tw = 0.2 + 0.25 * Math.sin(this.t * 2 + s.phase);
+        ctx.fillStyle = `rgba(167, 243, 208, ${(tw * sc).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(0.8, s.r * sc), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const projected = this.globePts.map((pt) => {
+        const [rx, ry, rz] = this._rot3D(pt.x * radius, pt.y * radius, pt.z * radius, ax, ay);
+        const [px, py, sc] = this._proj(rx, ry, rz + 240, 700, cx, cy);
+        return { px, py, rz, sc, lat: pt.lat, lon: pt.lon, beacon: pt.beacon };
+      });
+
+      const cols = this.globeLonSteps;
+      for (let i = 0; i < projected.length; i++) {
+        const a = projected[i];
+        const front = Math.max(0, (radius - a.rz) / (radius * 2));
+        const depthAlpha = 0.04 + front * 0.36;
+        const nextLon = projected[i - a.lon + ((a.lon + 1) % cols)];
+        if (nextLon) {
+          ctx.strokeStyle = `rgba(16, 185, 129, ${depthAlpha.toFixed(3)})`;
+          ctx.lineWidth = front > 0.55 ? 1.25 : 0.8;
+          ctx.beginPath();
+          ctx.moveTo(a.px, a.py);
+          ctx.lineTo(nextLon.px, nextLon.py);
+          ctx.stroke();
+        }
+        if (i + cols < projected.length) {
+          const nextLat = projected[i + cols];
+          ctx.strokeStyle = `rgba(6, 182, 212, ${(depthAlpha * 0.82).toFixed(3)})`;
+          ctx.lineWidth = front > 0.55 ? 1.15 : 0.75;
+          ctx.beginPath();
+          ctx.moveTo(a.px, a.py);
+          ctx.lineTo(nextLat.px, nextLat.py);
+          ctx.stroke();
+        }
+        if (front > 0.45) {
+          if (a.beacon) {
+            const pulse = 2.6 + Math.sin(this.t * 4 + i) * 1.4;
+            ctx.fillStyle = "rgba(52, 211, 153, 0.85)";
+            ctx.beginPath();
+            ctx.arc(a.px, a.py, pulse * a.sc, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "rgba(34, 211, 238, 0.4)";
+            ctx.beginPath();
+            ctx.arc(a.px, a.py, (pulse + 4.5) * a.sc, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = `rgba(110, 231, 183, ${(depthAlpha * 1.4).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(a.px, a.py, 1.5 * a.sc, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Three tilted 3D orbital rings with moving glowing data-packet satellites
+      for (let ring = 0; ring < 3; ring++) {
+        const tilt = ring === 0 ? 0.52 : ring === 1 ? -0.62 : 0.15;
+        const rr = radius * (1.18 + ring * 0.15);
+        const speedDir = ring % 2 === 0 ? 1 : -1;
+        ctx.beginPath();
+        for (let k = 0; k <= 72; k++) {
+          const ang = (k / 72) * Math.PI * 2;
+          const [rx, ry, rz] = this._rot3D(Math.cos(ang) * rr, Math.sin(ang) * rr * 0.22, Math.sin(ang) * rr, tilt + ax * 0.5, ay * 0.8 * speedDir + ring);
+          const [px, py] = this._proj(rx, ry, rz + 240, 700, cx, cy);
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = ring === 0 ? "rgba(16, 185, 129, 0.28)" : ring === 1 ? "rgba(6, 182, 212, 0.24)" : "rgba(99, 102, 241, 0.18)";
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+
+        // Moving satellite orb on each ring
+        const satAng = this.t * (0.9 + ring * 0.35) * speedDir + ring * 2.1;
+        const [sx, sy, sz] = this._rot3D(Math.cos(satAng) * rr, Math.sin(satAng) * rr * 0.22, Math.sin(satAng) * rr, tilt + ax * 0.5, ay * 0.8 * speedDir + ring);
+        const [spx, spy, ssc] = this._proj(sx, sy, sz + 240, 700, cx, cy);
+        ctx.fillStyle = ring === 1 ? "#22d3ee" : "#34d399";
+        ctx.beginPath();
+        ctx.arc(spx, spy, 3.6 * ssc, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    /* 2. CYBER (Midnight Neon): Synthwave Sun + Perspective Floor & Ceiling Grid + Neon Polyhedra */
+    _sceneCyber(ctx) {
+      const horizonY = this.h * 0.47 - this.my * 26;
+      const cx = this.w * 0.45 - this.mx * 45;
+
+      // Glowing Retro Synthwave Horizon Sun with horizontal scanlines
+      const sunR = Math.min(this.w, this.h) * 0.19;
+      const sunGrad = ctx.createRadialGradient(cx, horizonY - sunR * 0.2, 8, cx, horizonY, sunR * 2.6);
+      sunGrad.addColorStop(0, "rgba(232, 121, 249, 0.36)");
+      sunGrad.addColorStop(0.35, "rgba(168, 85, 247, 0.2)");
+      sunGrad.addColorStop(0.65, "rgba(34, 211, 238, 0.08)");
+      sunGrad.addColorStop(1, "transparent");
+      ctx.fillStyle = sunGrad;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, horizonY - sunR * 0.15, sunR, Math.PI, 0);
+      ctx.closePath();
+      const disc = ctx.createLinearGradient(cx, horizonY - sunR * 1.15, cx, horizonY);
+      disc.addColorStop(0, "rgba(34, 211, 238, 0.32)");
+      disc.addColorStop(0.55, "rgba(168, 85, 247, 0.28)");
+      disc.addColorStop(1, "rgba(244, 63, 94, 0.22)");
+      ctx.fillStyle = disc;
+      ctx.fill();
+      ctx.restore();
+
+      // Moving infinite 3D perspective floor grid
+      const scroll = (this.t * 58) % 55;
+      for (let z = 55 - scroll; z < 980; z += 55) {
+        const depth = Math.max(0.03, 1 - z / 980);
+        const p1 = this._proj(-1300, 195, z, 420, cx, horizonY);
+        const p2 = this._proj(1300, 195, z, 420, cx, horizonY);
+        ctx.strokeStyle = `rgba(34, 211, 238, ${(depth * 0.38).toFixed(3)})`;
+        ctx.lineWidth = 0.8 + depth * 1.1;
+        ctx.beginPath();
+        ctx.moveTo(p1[0], p1[1]);
+        ctx.lineTo(p2[0], p2[1]);
+        ctx.stroke();
+      }
+      for (let x = -1100; x <= 1100; x += 80) {
+        const pNear = this._proj(x, 195, 18, 420, cx, horizonY);
+        const pFar = this._proj(x, 195, 980, 420, cx, horizonY);
+        ctx.strokeStyle = "rgba(168, 85, 247, 0.28)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pNear[0], pNear[1]);
+        ctx.lineTo(pFar[0], pFar[1]);
+        ctx.stroke();
+      }
+
+      // Floating shaded neon 3D octahedrons & pyramids
+      for (let i = 0; i < 10; i++) {
+        const isCyan = i % 2 === 0;
+        this._drawPoly(
+          ctx,
+          this.shapes[i],
+          i % 3 === 0 ? "pyramid" : "octa",
+          isCyan ? "rgba(34, 211, 238, 0.45)" : "rgba(192, 132, 252, 0.42)",
+          isCyan ? "rgba(34, 211, 238, 0.06)" : "rgba(168, 85, 247, 0.07)",
+          isCyan ? "rgba(34, 211, 238, 0.85)" : "rgba(232, 121, 249, 0.8)"
+        );
+      }
+    }
+
+    /* 3. MATRIX (Matrix Digital 3D): 3D Hexagonal Cyber Tunnel + Cascading Neon Digital Trails */
+    _sceneMatrix(ctx) {
+      const cx = this.w * 0.44 - this.mx * 40;
+      const cy = this.h * 0.5 - this.my * 28;
+
+      const glow = ctx.createRadialGradient(cx, cy, 20, cx, cy, Math.max(this.w, this.h) * 0.55);
+      glow.addColorStop(0, "rgba(34, 197, 94, 0.16)");
+      glow.addColorStop(1, "transparent");
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      // 3D Concentric Hexagonal Cyber Tunnel moving toward camera
+      for (let r = 0; r < 8; r++) {
+        const z = ((r * 130 - this.t * 85) % 1040 + 1040) % 1040 + 40;
+        const alpha = Math.max(0.03, (1 - z / 1080) * 0.42);
+        const rad = 260;
+        const rot = this.t * 0.18 * (r % 2 ? 1 : -1) + r * 0.25;
+        ctx.beginPath();
+        for (let k = 0; k <= 6; k++) {
+          const ang = (k / 6) * Math.PI * 2 + rot;
+          const [rx, ry, rz] = this._rot3D(Math.cos(ang) * rad, Math.sin(ang) * rad, 0, this.my * 0.2, this.mx * 0.2);
+          const [px, py] = this._proj(rx, ry, rz + z, 480, cx, cy);
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = `rgba(34, 197, 94, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      }
+
+      // 3D Depth-Sorted Falling Digital Light Streams
+      for (const st of this.matrixStreams) {
+        st.y += st.speed;
+        if (st.y - st.len > 480) {
+          st.y = -480;
+          st.x = (Math.random() - 0.5) * 1300;
+        }
+        const [hx, hy, sc] = this._proj(st.x - this.mx * 40, st.y, st.z, 500, cx, cy);
+        const [tx, ty] = this._proj(st.x - this.mx * 40, st.y - st.len, st.z, 500, cx, cy);
+        const alpha = Math.min(0.75, sc * (st.bright ? 0.85 : 0.45));
+        const grad = ctx.createLinearGradient(tx, ty, hx, hy);
+        grad.addColorStop(0, "rgba(34, 197, 94, 0)");
+        grad.addColorStop(0.75, `rgba(34, 197, 94, ${(alpha * 0.65).toFixed(2)})`);
+        grad.addColorStop(1, `rgba(187, 247, 208, ${alpha.toFixed(2)})`);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = Math.max(1, sc * 2.4);
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
+
+        ctx.fillStyle = `rgba(220, 252, 231, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(hx, hy, Math.max(1.2, sc * 2.2), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Floating 3D wireframe cubes
+      for (let i = 0; i < 6; i++) {
+        this._drawPoly(ctx, this.shapes[i], "cube", "rgba(74, 222, 128, 0.3)", "rgba(34, 197, 94, 0.04)", "rgba(187, 247, 208, 0.7)");
+      }
+    }
+
+    /* 4. GALAXY (Cosmic Nebula 3D): Rotating 3D Logarithmic Spiral Galaxy + Nebula Core + Rings */
+    _sceneGalaxy(ctx) {
+      const cx = this.w * 0.44;
+      const cy = this.h * 0.5;
+      const ay = this.t * 0.22 + this.mx * 0.45;
+      const ax = 0.62 + this.my * 0.32;
+
+      // Multi-layered cosmic nebula core glow
+      const neb = ctx.createRadialGradient(cx, cy, 8, cx, cy, Math.min(this.w, this.h) * 0.56);
+      neb.addColorStop(0, "rgba(244, 114, 182, 0.34)");
+      neb.addColorStop(0.28, "rgba(129, 140, 248, 0.22)");
+      neb.addColorStop(0.62, "rgba(56, 189, 248, 0.09)");
+      neb.addColorStop(1, "transparent");
+      ctx.fillStyle = neb;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      const palette = [
+        [165, 180, 252], // Indigo starlight
+        [244, 114, 182], // Rose nebula
+        [103, 232, 249], // Cyan starlight
+      ];
+
+      for (const st of this.galaxyStars) {
+        const [rx, ry, rz] = this._rot3D(st.x, st.y, st.z, ax, ay);
+        const [px, py, sc] = this._proj(rx, ry, rz + 280, 620, cx, cy);
+        const tw = 0.55 + 0.45 * Math.sin(this.t * 3 + st.twinkle);
+        const alpha = Math.min(0.92, sc * tw * 0.85);
+        const [r, g, b] = palette[st.colorPick];
+        ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(0.9, st.size * sc * 1.35), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Rotating 3D tilted planetary rings around galactic core
+      for (let ring = 0; ring < 2; ring++) {
+        const rr = 140 + ring * 90;
+        ctx.beginPath();
+        for (let k = 0; k <= 72; k++) {
+          const ang = (k / 72) * Math.PI * 2;
+          const [rx, ry, rz] = this._rot3D(Math.cos(ang) * rr, 0, Math.sin(ang) * rr, ax + (ring ? 0.3 : -0.15), ay * (ring ? -0.7 : 1.2));
+          const [px, py] = this._proj(rx, ry, rz + 280, 620, cx, cy);
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = ring === 0 ? "rgba(244, 114, 182, 0.25)" : "rgba(129, 140, 248, 0.22)";
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      }
+    }
+
+    /* 5. OCEAN (Deep Abyssal Ocean 3D): Volumetric Light Rays + Bioluminescent 3D Wave Mesh + Bubbles */
+    _sceneOcean(ctx) {
+      const cx = this.w * 0.45;
+      const cy = this.h * 0.56;
+
+      // Underwater volumetric sun-shafts from top surface
+      ctx.save();
+      for (let i = 0; i < 4; i++) {
+        const rx = this.w * (0.18 + i * 0.22) + Math.sin(this.t * 0.5 + i) * 35 - this.mx * 20;
+        const grad = ctx.createLinearGradient(rx, 0, rx - 90, this.h * 0.85);
+        grad.addColorStop(0, "rgba(34, 211, 238, 0.14)");
+        grad.addColorStop(0.55, "rgba(14, 165, 233, 0.05)");
+        grad.addColorStop(1, "transparent");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(rx - 30, 0);
+        ctx.lineTo(rx + 60, 0);
+        ctx.lineTo(rx - 40, this.h * 0.9);
+        ctx.lineTo(rx - 170, this.h * 0.9);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // 3D Bioluminescent Underwater Caustic Wave Mesh
+      const rows = 13;
+      const cols = 20;
+      const grid = [];
+      for (let r = 0; r < rows; r++) {
+        const rowPts = [];
+        const z = 70 + r * 62;
+        for (let c = 0; c <= cols; c++) {
+          const x = (c / cols - 0.5) * 1400;
+          const y = 135 + Math.sin(c * 0.45 + this.t * 1.2 + r * 0.5) * 32 + Math.cos(r * 0.55 - this.t * 0.9 + c * 0.25) * 22;
+          rowPts.push(this._proj(x - this.mx * 45, y - this.my * 25, z, 520, cx, cy));
+        }
+        grid.push(rowPts);
+      }
+      for (let r = 0; r < rows; r++) {
+        const alpha = Math.max(0.05, (1 - r / rows) * 0.36);
+        ctx.strokeStyle = `rgba(6, 182, 212, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        grid[r].forEach((p, c) => (c === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+        ctx.stroke();
+
+        if (r + 1 < rows) {
+          ctx.strokeStyle = `rgba(56, 189, 248, ${(alpha * 0.55).toFixed(3)})`;
+          ctx.lineWidth = 0.85;
+          for (let c = 0; c <= cols; c += 2) {
+            ctx.beginPath();
+            ctx.moveTo(grid[r][c][0], grid[r][c][1]);
+            ctx.lineTo(grid[r + 1][c][0], grid[r + 1][c][1]);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Rising 3D translucent bubbles with specular highlights
+      for (const b of this.particles.slice(0, 65)) {
+        b.y -= 0.45 * b.speed;
+        if (b.y < -480) b.y = 480;
+        const wobble = Math.sin(this.t * 1.8 + b.phase) * 18;
+        const [px, py, sc] = this._proj(b.x + wobble - this.mx * 30, b.y, b.z, 520, cx, this.h * 0.5);
+        const rad = Math.max(1.5, b.r * sc * 3.1);
+        ctx.strokeStyle = `rgba(125, 211, 252, ${(sc * 0.55).toFixed(2)})`;
+        ctx.fillStyle = `rgba(34, 211, 238, ${(sc * 0.14).toFixed(2)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    /* 6. NORD (Nordic Aurora 3D): Flowing Translucent 3D Aurora Curtains + Shaded Ice Crystals + Snow */
+    _sceneNord(ctx) {
+      const cx = this.w * 0.45;
+      const cy = this.h * 0.34;
+
+      // Multi-curtain 3D Northern Lights with vertical shimmer fill
+      const colors = [
+        ["rgba(56, 189, 248, 0.24)", "rgba(56, 189, 248, 0)"],
+        ["rgba(94, 234, 212, 0.22)", "rgba(94, 234, 212, 0)"],
+        ["rgba(129, 161, 193, 0.18)", "rgba(129, 161, 193, 0)"],
+      ];
+      for (let r = 0; r < 3; r++) {
+        const topPts = [];
+        const botPts = [];
+        for (let i = 0; i <= 42; i++) {
+          const u = (i / 42 - 0.5) * 1300;
+          const wy = Math.sin(i * 0.26 + this.t * 1.05 + r * 1.4) * 55 + (r - 1) * 46;
+          const wz = 160 + Math.cos(i * 0.22 + this.t * 0.75 + r) * 150;
+          topPts.push(this._proj(u - this.mx * 40, wy - 70 - this.my * 22, wz, 520, cx, cy));
+          botPts.push(this._proj(u - this.mx * 40, wy + 75 - this.my * 22, wz, 520, cx, cy));
+        }
+        ctx.beginPath();
+        topPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+        for (let idx = botPts.length - 1; idx >= 0; idx--) ctx.lineTo(botPts[idx][0], botPts[idx][1]);
+        ctx.closePath();
+        const g = ctx.createLinearGradient(0, cy - 120, 0, cy + 160);
+        g.addColorStop(0, colors[r][1]);
+        g.addColorStop(0.45, colors[r][0]);
+        g.addColorStop(1, colors[r][1]);
+        ctx.fillStyle = g;
+        ctx.fill();
+
+        ctx.beginPath();
+        topPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+        ctx.strokeStyle = colors[r][0];
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      // Floating 3D ice crystals
+      for (let i = 0; i < 10; i++) {
+        this._drawPoly(
+          ctx,
+          this.shapes[i],
+          i % 2 ? "octa" : "cube",
+          "rgba(186, 230, 253, 0.34)",
+          "rgba(136, 192, 208, 0.06)",
+          "rgba(224, 242, 254, 0.65)"
+        );
+      }
+
+      // Soft drifting 3D snow depth flakes
+      for (const s of this.particles.slice(0, 70)) {
+        s.y += 0.35 * s.speed;
+        if (s.y > 480) s.y = -480;
+        const [px, py, sc] = this._proj(s.x + Math.sin(this.t + s.phase) * 20 - this.mx * 25, s.y, s.z, 520, cx, this.h * 0.5);
+        ctx.fillStyle = `rgba(236, 239, 244, ${(sc * 0.5).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(0.8, s.r * sc * 1.4), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    /* 7. SUNSET (Sunset Horizon 3D): Glowing Solar Disc + Dual-Axis 3D Terrain Mesh + Rising Bokeh Embers */
+    _sceneSunset(ctx) {
+      const cx = this.w * 0.45 - this.mx * 35;
+      const cy = this.h * 0.56 - this.my * 20;
+
+      // Warm atmospheric sunset halo & sun sphere
+      const sunY = this.h * 0.36 - this.my * 18;
+      const sunG = ctx.createRadialGradient(cx, sunY, 12, cx, sunY, Math.min(this.w, this.h) * 0.46);
+      sunG.addColorStop(0, "rgba(251, 146, 60, 0.35)");
+      sunG.addColorStop(0.35, "rgba(244, 63, 94, 0.18)");
+      sunG.addColorStop(0.7, "rgba(190, 24, 93, 0.06)");
+      sunG.addColorStop(1, "transparent");
+      ctx.fillStyle = sunG;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      // Dual-axis 3D undulating mountain/wave terrain mesh
+      const rows = 13;
+      const cols = 20;
+      const mesh = [];
+      for (let r = 0; r < rows; r++) {
+        const z = 75 + r * 64;
+        const row = [];
+        for (let c = 0; c <= cols; c++) {
+          const x = (c / cols - 0.5) * 1450;
+          const y = 120 + Math.sin(c * 0.48 + this.t * 1.2 + r * 0.55) * 38 + Math.cos(r * 0.65 - this.t * 0.9) * 24;
+          row.push(this._proj(x - this.mx * 45, y - this.my * 22, z, 500, cx, cy));
+        }
+        mesh.push(row);
+      }
+      for (let r = 0; r < rows; r++) {
+        const alpha = Math.max(0.05, (1 - r / rows) * 0.42);
+        ctx.strokeStyle = r % 2 === 0 ? `rgba(249, 115, 22, ${alpha.toFixed(3)})` : `rgba(244, 63, 94, ${(alpha * 0.92).toFixed(3)})`;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        mesh[r].forEach((p, c) => (c === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+        ctx.stroke();
+
+        if (r + 1 < rows) {
+          ctx.strokeStyle = `rgba(251, 146, 60, ${(alpha * 0.48).toFixed(3)})`;
+          ctx.lineWidth = 0.8;
+          for (let c = 0; c <= cols; c += 2) {
+            ctx.beginPath();
+            ctx.moveTo(mesh[r][c][0], mesh[r][c][1]);
+            ctx.lineTo(mesh[r + 1][c][0], mesh[r + 1][c][1]);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Rising glowing ember orbs
+      for (const s of this.particles.slice(0, 80)) {
+        s.y -= 0.6 * s.speed;
+        if (s.y < -480) s.y = 480;
+        const [px, py, sc] = this._proj(s.x + Math.sin(this.t + s.phase) * 16 - this.mx * 28, s.y, s.z, 520, cx, this.h * 0.5);
+        const rad = Math.max(1.2, s.r * sc * 2.2);
+        ctx.fillStyle = s.hue > 0.45 ? `rgba(251, 146, 60, ${(sc * 0.65).toFixed(2)})` : `rgba(251, 113, 133, ${(sc * 0.6).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    /* 8. AMOLED (OLED Hyperspace 3D): Deep-Space Warp Tunnel + Hexagonal Warp Gates */
+    _sceneAmoled(ctx) {
+      const cx = this.w * 0.45 - this.mx * 45;
+      const cy = this.h * 0.5 - this.my * 30;
+
+      for (const s of this.particles) {
+        s.z -= 2.8 * s.speed;
+        if (s.z < 20) {
+          s.z = 980;
+          s.x = (Math.random() - 0.5) * 1500;
+          s.y = (Math.random() - 0.5) * 950;
+        }
+        const [px, py, sc] = this._proj(s.x, s.y, s.z, 420, cx, cy);
+        const [px2, py2] = this._proj(s.x, s.y, s.z + 32, 420, cx, cy);
+        const alpha = Math.min(0.8, (1 - s.z / 980) * 0.85);
+        ctx.strokeStyle = s.hue > 0.5 ? `rgba(52, 211, 153, ${alpha.toFixed(3)})` : `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.85, sc * 1.9);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px2, py2);
+        ctx.stroke();
+      }
+
+      // Concentric rotating 3D portal gates (alternating circle + octagon)
+      for (let r = 0; r < 6; r++) {
+        const z = ((r * 170 - this.t * 95) % 1020 + 1020) % 1020 + 50;
+        const alpha = Math.max(0.03, (1 - z / 1070) * 0.34);
+        const rad = 240;
+        const segs = r % 2 === 0 ? 48 : 8;
+        ctx.beginPath();
+        for (let k = 0; k <= segs; k++) {
+          const ang = (k / segs) * Math.PI * 2 + this.t * (r % 2 ? 0.35 : -0.25);
+          const [rx, ry, rz] = this._rot3D(Math.cos(ang) * rad, Math.sin(ang) * rad, 0, this.my * 0.28, this.mx * 0.28);
+          const [px, py] = this._proj(rx, ry, rz + z, 460, cx, cy);
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = r % 2 === 0 ? `rgba(52, 211, 153, ${alpha.toFixed(3)})` : `rgba(56, 189, 248, ${(alpha * 0.85).toFixed(3)})`;
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      }
+    }
+
+    /* 9. LIGHT (Crystal Light 3D): Shaded Glass 3D Prisms + Geometric Constellation */
+    _sceneLight(ctx) {
+      const pts = [];
+      for (let i = 0; i < this.shapes.length; i++) {
+        const sh = this.shapes[i];
+        const isEm = i % 2 === 0;
+        this._drawPoly(
+          ctx,
+          sh,
+          i % 3 === 0 ? "octa" : i % 3 === 1 ? "cube" : "pyramid",
+          isEm ? "rgba(16, 185, 129, 0.32)" : "rgba(99, 102, 241, 0.28)",
+          isEm ? "rgba(16, 185, 129, 0.06)" : "rgba(99, 102, 241, 0.05)",
+          isEm ? "rgba(16, 185, 129, 0.58)" : "rgba(99, 102, 241, 0.52)"
+        );
+        const floatY = Math.sin(this.t * 1.15 + sh.phase) * 26;
+        pts.push(this._proj(sh.x - this.mx * 45, sh.y + floatY - this.my * 30, sh.z));
+      }
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.075)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < pts.length; i++) {
+        for (let j = i + 1; j < pts.length; j++) {
+          const dx = pts[i][0] - pts[j][0];
+          const dy = pts[i][1] - pts[j][1];
+          if (dx * dx + dy * dy < 90000) {
+            ctx.beginPath();
+            ctx.moveTo(pts[i][0], pts[i][1]);
+            ctx.lineTo(pts[j][0], pts[j][1]);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+  }
+
+  window.BG3D = new Background3D();
+})();

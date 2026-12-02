@@ -1,0 +1,443 @@
+"""Comprehensive automated test suite for HidiRay backend."""
+from __future__ import annotations
+
+import base64
+import gzip
+import http.server
+import json
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from backend.config_builder import (
+    build_singbox_config,
+    build_xray_config,
+    choose_core,
+    normalize_rule_input,
+)
+from backend.database import Database
+from backend.parsers import (
+    config_to_uri,
+    guess_country_code,
+    is_info_placeholder_node,
+    parse_content,
+    parse_uri,
+    unwrap_subscription_url,
+)
+from backend.server import HidiRayApp, start_server
+from backend.subscriptions import parse_profile_title, parse_userinfo_header
+from backend.sysproxy import get_system_proxy_state, list_running_apps, set_clipboard_text
+
+
+class TestParsers(unittest.TestCase):
+    def test_vless_reality_roundtrip(self):
+        uri = (
+            "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443"
+            "?encryption=none&flow=xtls-rprx-vision&security=reality"
+            "&sni=www.google.com&fp=chrome&pbk=PUBKEY123&sid=abcd&spx=%2F&type=tcp#Germany%20Reality"
+        )
+        cfg = parse_uri(uri)
+        self.assertIsNotNone(cfg)
+        self.assertEqual(cfg["protocol"], "vless")
+        self.assertEqual(cfg["address"], "1.2.3.4")
+        self.assertEqual(cfg["port"], 443)
+        self.assertEqual(cfg["flow"], "xtls-rprx-vision")
+        self.assertEqual(cfg["security"], "reality")
+        self.assertEqual(cfg["pbk"], "PUBKEY123")
+        self.assertEqual(cfg["sid"], "abcd")
+        self.assertEqual(cfg["name"], "Germany Reality")
+
+        re_uri = config_to_uri(cfg)
+        cfg2 = parse_uri(re_uri)
+        self.assertEqual(cfg2["uuid"], cfg["uuid"])
+        self.assertEqual(cfg2["pbk"], cfg["pbk"])
+        self.assertEqual(cfg2["sni"], cfg["sni"])
+
+    def test_vmess_b64_roundtrip(self):
+        vm = {
+            "v": "2", "ps": "US WS", "add": "us.example.com", "port": "8443",
+            "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "aid": "0", "scy": "auto",
+            "net": "ws", "type": "none", "host": "cdn.example.com", "path": "/ws",
+            "tls": "tls", "sni": "cdn.example.com", "fp": "firefox",
+        }
+        uri = "vmess://" + base64.b64encode(json.dumps(vm).encode()).decode()
+        cfg = parse_uri(uri)
+        self.assertEqual(cfg["protocol"], "vmess")
+        self.assertEqual(cfg["network"], "ws")
+        self.assertEqual(cfg["security"], "tls")
+        self.assertEqual(cfg["path"], "/ws")
+        cfg2 = parse_uri(config_to_uri(cfg))
+        self.assertEqual(cfg2["address"], "us.example.com")
+        self.assertEqual(cfg2["port"], 8443)
+
+    def test_trojan_ss_hy2_tuic_wg(self):
+        tr = parse_uri("trojan://secretpass@tr.example.com:443?security=tls&sni=tr.example.com&type=grpc&serviceName=mygrpc#TrojanGRPC")
+        self.assertEqual(tr["protocol"], "trojan")
+        self.assertEqual(tr["service_name"], "mygrpc")
+
+        ss_cred = base64.urlsafe_b64encode(b"chacha20-ietf-poly1305:mysecret").decode().rstrip("=")
+        ss = parse_uri(f"ss://{ss_cred}@5.6.7.8:8388#SSNode")
+        self.assertEqual(ss["protocol"], "shadowsocks")
+        self.assertEqual(ss["method"], "chacha20-ietf-poly1305")
+        self.assertEqual(ss["password"], "mysecret")
+
+        hy2 = parse_uri("hy2://pass123@hy.example.com:443?sni=hy.example.com&obfs=salamander&obfs-password=obfspw&insecure=1#Hy2Fast")
+        self.assertEqual(hy2["protocol"], "hysteria2")
+        self.assertEqual(hy2["extra"]["obfs"], "salamander")
+        self.assertTrue(hy2["allow_insecure"])
+
+        tuic = parse_uri("tuic://11111111-1111-1111-1111-111111111111:pw@tuic.example.com:443?congestion_control=bbr&alpn=h3&sni=tuic.example.com#TUIC")
+        self.assertEqual(tuic["protocol"], "tuic")
+        self.assertEqual(tuic["extra"]["congestion_control"], "bbr")
+
+        wg = parse_uri("wireguard://PRIVKEY=@162.159.192.1:2408?publickey=PUBKEY=&address=172.16.0.2/32&mtu=1280&reserved=1,2,3#WARP")
+        self.assertEqual(wg["protocol"], "wireguard")
+        self.assertEqual(wg["extra"]["reserved"], [1, 2, 3])
+
+    def test_bulk_base64_and_clash_yaml(self):
+        raw_list = "\n".join([
+            "vless://11111111-2222-3333-4444-555555555555@1.1.1.1:443?security=tls&type=ws&path=/a#Node1",
+            "trojan://pw@2.2.2.2:443?sni=2.2.2.2#Node2",
+        ])
+        b64 = base64.b64encode(raw_list.encode()).decode()
+        nodes = parse_content(b64)
+        self.assertEqual(len(nodes), 2)
+
+        clash = """
+proxies:
+  - name: "Clash VLESS"
+    type: vless
+    server: 9.9.9.9
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    tls: true
+    servername: example.com
+    network: ws
+    ws-opts:
+      path: /clash
+  - name: "Clash Hy2"
+    type: hysteria2
+    server: 8.8.4.4
+    port: 443
+    password: secret
+    sni: hy.com
+"""
+        c_nodes = parse_content(clash)
+        self.assertEqual(len(c_nodes), 2)
+        self.assertEqual(c_nodes[0]["protocol"], "vless")
+        self.assertEqual(c_nodes[1]["protocol"], "hysteria2")
+
+        # Concatenated single-line URIs (e.g., pasted into a single-line input)
+        concat = (
+            "vless://11111111-2222-3333-4444-555555555555@1.1.1.1:443?security=tls#One "
+            "trojan://pw@2.2.2.2:443?sni=a.com#Two"
+            "hy2://pw@3.3.3.3:443?sni=b.com#Three"
+        )
+        concat_nodes = parse_content(concat)
+        self.assertEqual(len(concat_nodes), 3)
+
+    def test_subscription_headers(self):
+        ui = parse_userinfo_header("upload=1073741824; download=2147483648; total=10737418240; expire=1893456000")
+        self.assertEqual(ui["upload"], 1073741824)
+        self.assertEqual(ui["total"], 10737418240)
+        b64_title = "base64:" + base64.b64encode("اشتراک طلایی".encode("utf-8")).decode()
+        self.assertEqual(parse_profile_title({"profile-title": b64_title}, "https://x.com"), "اشتراک طلایی")
+
+
+class TestConfigBuilder(unittest.TestCase):
+    def test_xray_and_singbox_configs(self):
+        cfg = parse_uri(
+            "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443"
+            "?security=reality&sni=google.com&fp=chrome&pbk=PK&sid=12&type=tcp&flow=xtls-rprx-vision#Test"
+        )
+        settings = {
+            "socks_port": 10808, "http_port": 10809, "allow_lan": False,
+            "routing_preset": "bypass_iran", "fragment_enabled": True,
+            "fragment_packets": "tlshello", "fragment_length": "10-30", "fragment_interval": "10-20",
+            "proxy_mode": "system", "core_engine": "auto",
+        }
+        rules = [{"name": "Test", "rule_type": "domain", "value": "domain:github.com", "action": "proxy", "enabled": True}]
+        xdoc = build_xray_config(cfg, settings, routing_rules=rules)
+        self.assertEqual(xdoc["outbounds"][0]["protocol"], "vless")
+        self.assertEqual(xdoc["outbounds"][0]["streamSettings"]["sockopt"]["dialerProxy"], "fragment")
+        self.assertTrue(xdoc["outbounds"][0]["streamSettings"]["sockopt"]["tcpNoDelay"])
+        self.assertEqual(xdoc["outbounds"][0]["streamSettings"]["sockopt"]["tcpKeepAliveInterval"], 15)
+        self.assertEqual(xdoc["policy"]["levels"]["0"]["handshake"], 10)
+        self.assertEqual(xdoc["policy"]["levels"]["0"]["bufferSize"], 512)
+        self.assertTrue(any(ob["tag"] == "fragment" for ob in xdoc["outbounds"]))
+
+        sb_settings = dict(settings, proxy_mode="tun")
+        sbdoc = build_singbox_config(cfg, sb_settings, routing_rules=rules, auto_group=[cfg, dict(cfg, id=2)])
+        tun_ib = next(ib for ib in sbdoc["inbounds"] if ib["type"] == "tun")
+        self.assertEqual(tun_ib["mtu"], 1400)
+        self.assertTrue(tun_ib["endpoint_independent_nat"])
+        self.assertIn("127.0.0.0/8", tun_ib["route_exclude_address"])
+        # Verify TCP remote DNS over proxy + direct UDP DNS + cache (prevents Windows TUN strict_route deadlock!)
+        self.assertEqual(sbdoc["dns"]["servers"][0]["type"], "tcp")
+        self.assertEqual(sbdoc["dns"]["servers"][0]["detour"], "proxy")
+        self.assertEqual(sbdoc["dns"]["servers"][1]["type"], "udp")
+        self.assertEqual(sbdoc["dns"]["strategy"], "ipv4_only")
+        self.assertEqual(sbdoc["dns"]["cache_capacity"], 4096)
+        self.assertTrue(any(r.get("protocol") == "quic" and r.get("action") == "reject" for r in sbdoc["route"]["rules"]))
+        self.assertEqual(sbdoc["outbounds"][0]["type"], "urltest")
+        self.assertEqual(sbdoc["outbounds"][0]["tolerance"], 180)
+        self.assertFalse(sbdoc["outbounds"][0]["interrupt_exist_connections"])
+
+        core_hy2 = choose_core({"protocol": "hysteria2"}, settings, {"xray": {"installed": True}, "sing-box": {"installed": True}})
+        self.assertEqual(core_hy2, "sing-box")
+
+    def test_bypass_block_rules_and_app_routing(self):
+        # Link/URL, IP, and Windows App normalization
+        self.assertEqual(
+            normalize_rule_input("domain", "https://www.digikala.com/product/dkp-123/?ref=1"),
+            ("domain", "domain:digikala.com"),
+        )
+        self.assertEqual(
+            normalize_rule_input("domain", "185.10.20.30"),
+            ("ip", "185.10.20.30"),
+        )
+        self.assertEqual(
+            normalize_rule_input("app", "telegram, steam.exe"),
+            ("app", "telegram.exe,steam.exe"),
+        )
+
+        cfg = parse_uri("vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=tls&sni=a.com&type=ws&path=/ws#Node")
+        settings = {"socks_port": 10808, "http_port": 10809, "proxy_mode": "system", "core_engine": "auto", "routing_preset": "bypass_iran"}
+        rules = [
+            {"name": "Steam Direct", "rule_type": "app", "value": "steam.exe", "action": "direct", "enabled": True},
+            {"name": "Block Bad", "rule_type": "domain", "value": "domain:ads.example.com", "action": "block", "enabled": True},
+            {"name": "Direct Site", "rule_type": "domain", "value": "domain:mybank.ir", "action": "direct", "enabled": True},
+        ]
+        # Auto core must pick sing-box when an enabled app rule exists!
+        avail = {"xray": {"installed": True}, "sing-box": {"installed": True}}
+        self.assertEqual(choose_core(cfg, settings, avail, routing_rules=rules), "sing-box")
+
+        sbdoc = build_singbox_config(cfg, settings, routing_rules=rules)
+        self.assertTrue(sbdoc["route"].get("find_process"))
+        self.assertTrue(any(r.get("process_name") == ["steam.exe"] and r.get("outbound") == "direct" for r in sbdoc["route"]["rules"]))
+        self.assertTrue(any(r.get("domain_suffix") == ["ads.example.com"] and r.get("action") == "reject" for r in sbdoc["route"]["rules"]))
+        self.assertTrue(any("mybank.ir" in r.get("domain_suffix", []) for r in sbdoc["dns"]["rules"]))
+
+        # Verify running apps enumerator works cleanly on Windows
+        apps = list_running_apps()
+        self.assertIsInstance(apps, list)
+
+
+class TestDatabaseAndServer(unittest.TestCase):
+    def test_end_to_end_api(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Database(Path(td) / "test.db")
+            app = HidiRayApp(db=db)
+            srv, port = start_server(app, port=0)
+            base = f"http://127.0.0.1:{port}"
+            try:
+                def req(method, path, payload=None):
+                    data = json.dumps(payload).encode() if payload is not None else None
+                    r = urllib.request.Request(
+                        base + path,
+                        data=data,
+                        method=method,
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(r, timeout=5) as resp:
+                        return resp.status, json.loads(resp.read().decode())
+
+                st, boot = req("GET", "/api/bootstrap")
+                self.assertEqual(st, 200)
+                self.assertEqual(boot["settings"]["language"], "fa")
+
+                # Import two identical configs + 1 distinct -> dedup should remove 1
+                sample_text = (
+                    "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=reality&sni=google.com&pbk=ABC#NodeA\n"
+                    "vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?security=reality&sni=google.com&pbk=ABC#NodeA-dup\n"
+                    "hy2://secret@5.6.7.8:443?sni=hy.test#Hy2Node\n"
+                )
+                st, imp = req("POST", "/api/configs/import", {"text": sample_text})
+                self.assertEqual(st, 201)
+                self.assertEqual(imp["count"], 3)
+
+                st, dd = req("POST", "/api/configs/dedup", {})
+                self.assertEqual(dd["deleted"], 1)
+
+                st, cfgs = req("GET", "/api/configs")
+                self.assertEqual(len(cfgs), 2)
+
+                cid = cfgs[0]["id"]
+                st, qr = req("GET", f"/api/configs/{cid}/qr")
+                self.assertTrue(qr["qr"].startswith("data:image/png;base64,"))
+
+                st, pv = req("POST", f"/api/configs/{cid}/preview-json", {})
+                self.assertIn("inbounds", pv["config"])
+
+                st, upd = req("PUT", "/api/settings", {"language": "en", "fragment_enabled": True})
+                self.assertEqual(upd["language"], "en")
+                self.assertTrue(upd["fragment_enabled"])
+
+                # Static index.html serves cleanly
+                with urllib.request.urlopen(base + "/", timeout=5) as resp:
+                    html = resp.read().decode()
+                    self.assertIn("HidiRay", html)
+            finally:
+                app.shutdown()
+                srv.shutdown()
+                srv.server_close()
+
+    def test_telegram_unwrap_gzip_sub_and_real_core_connect(self):
+        # Verify deep-link & Telegram caption unwrapping + info-node detection
+        self.assertEqual(
+            unwrap_subscription_url("hiddify://import/https://sub.example.com/abc#MySub"),
+            "https://sub.example.com/abc",
+        )
+        self.assertEqual(
+            unwrap_subscription_url("لینک اشتراک شما:\nhttps://sub.example.com/xyz"),
+            "https://sub.example.com/xyz",
+        )
+        fake_node = parse_uri("vless://00000000-0000-0000-0000-000000000000@127.0.0.1:80#⏳ حجم باقیمانده 40GB")
+        real_node = parse_uri("vless://11111111-2222-3333-4444-555555555555@1.1.1.1:443?security=tls&sni=example.com#🇩🇪 Real Server")
+        self.assertTrue(is_info_placeholder_node(fake_node))
+        self.assertFalse(is_info_placeholder_node(real_node))
+        self.assertEqual(guess_country_code("🇩🇪 Frankfurt VLESS"), "DE")
+        self.assertEqual(guess_country_code("سرور سریع آلمان 01"), "DE")
+        self.assertEqual(guess_country_code("NL-Amsterdam-WS"), "NL")
+        self.assertEqual(guess_country_code("🇮🇷 Iran Direct"), "IR")
+
+        # Spin up local mock gzip subscription server
+        sub_body_plain = "\n".join([
+            "#profile-title: base64:" + base64.b64encode("اشتراک تست".encode("utf-8")).decode(),
+            "#subscription-userinfo: upload=104857600; download=524288000; total=10737418240; expire=1893456000",
+            "vless://00000000-0000-0000-0000-000000000000@127.0.0.1:80#⏳ حجم باقیمانده 10GB",
+            "vless://11111111-2222-3333-4444-555555555555@1.1.1.1:443?security=tls&sni=example.com&type=ws&path=/ws#🇩🇪 Germany WS",
+            "trojan://secretpass@8.8.8.8:443?security=tls&sni=example.com#🇳🇱 Netherlands Trojan",
+        ])
+        sub_body_gz = gzip.compress(sub_body_plain.encode("utf-8"))
+
+        class MockSubHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(sub_body_gz)))
+                self.end_headers()
+                self.wfile.write(sub_body_gz)
+
+        mock_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockSubHandler)
+        mock_port = mock_srv.server_address[1]
+        threading.Thread(target=mock_srv.serve_forever, daemon=True).start()
+
+        prev_proxy = get_system_proxy_state()
+        with tempfile.TemporaryDirectory() as td:
+            db = Database(Path(td) / "real.db")
+            app = HidiRayApp(db=db)
+            srv, port = start_server(app, port=0)
+            base = f"http://127.0.0.1:{port}"
+            try:
+                def req(method, path, payload=None):
+                    data = json.dumps(payload).encode() if payload is not None else None
+                    r = urllib.request.Request(
+                        base + path, data=data, method=method,
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(r, timeout=10) as resp:
+                        return resp.status, json.loads(resp.read().decode())
+
+                # Use test ports so we don't collide with any running proxy
+                req("PUT", "/api/settings", {"http_port": 18829, "socks_port": 18828, "proxy_mode": "manual"})
+
+                # 1. Add subscription via Telegram-wrapped text (smart import!)
+                st, imp = req("POST", "/api/configs/import", {
+                    "text": f"لینک ساب جدید شما:\nhttp://127.0.0.1:{mock_port}/sub"
+                })
+                self.assertEqual(st, 201)
+                self.assertEqual(imp["type"], "subscription")
+                self.assertEqual(imp["subscription"]["name"], "اشتراک تست")
+                self.assertEqual(imp["subscription"]["total"], 10737418240)
+                self.assertEqual(imp["nodes_count"], 3)
+
+                # 2. Import single config from Windows clipboard
+                set_clipboard_text("کانفیگ:\nvless://11111111-2222-3333-4444-555555555555@1.1.1.1:443?security=tls&sni=example.com#ClipNode")
+                st, clip_res = req("POST", "/api/configs/import-clipboard", {})
+                self.assertEqual(st, 201)
+                self.assertEqual(clip_res["count"], 1)
+
+                # 3. Real connect to Subscription (sing-box auto urltest) -> skips fake 127.0.0.1 node & binds port!
+                cores = app.downloader.get_status(app.db.get_settings())
+                if cores["sing-box"]["installed"]:
+                    st, conn_st = req("POST", "/api/connect", {"sub_id": imp["subscription"]["id"], "auto_mode": True})
+                    self.assertEqual(conn_st["status"], "connected")
+                    self.assertEqual(conn_st["active_core"], "sing-box")
+                    self.assertNotEqual(conn_st["active_config_address"], "127.0.0.1")
+                    with socket.create_connection(("127.0.0.1", 18829), timeout=2):
+                        pass
+                    req("POST", "/api/disconnect", {})
+
+                # 4. Real connect to Single Config (xray-core) -> binds port cleanly!
+                if cores["xray"]["installed"]:
+                    single_id = clip_res["configs"][0]["id"]
+                    st, conn_st2 = req("POST", "/api/connect", {"config_id": single_id, "auto_mode": False})
+                    self.assertEqual(conn_st2["status"], "connected")
+                    self.assertEqual(conn_st2["active_core"], "xray")
+                    with socket.create_connection(("127.0.0.1", 18829), timeout=2):
+                        pass
+                    st, disc = req("POST", "/api/disconnect", {})
+                    self.assertEqual(disc["status"], "disconnected")
+            finally:
+                app.shutdown()
+                srv.shutdown()
+                srv.server_close()
+                mock_srv.shutdown()
+                mock_srv.server_close()
+                # Restore system proxy if previously enabled
+                if prev_proxy.get("enabled") and prev_proxy.get("server"):
+                    from backend.sysproxy import set_system_proxy
+                    hp = prev_proxy["server"].split(":")
+                    if len(hp) == 2 and hp[1].isdigit():
+                        set_system_proxy(hp[0], int(hp[1]), prev_proxy.get("bypass"))
+
+    def test_separated_subs_and_manual_config_preserved_inside_sub(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Database(Path(td) / "sep.db")
+            sub = db.create_subscription({"name": "Sub One", "url": "https://sub.example.com/1"})
+            sub_nodes = parse_content(
+                "vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443?security=tls#SubNode1\n"
+                "trojan://pw@2.2.2.2:443?security=tls#SubNode2\n"
+            )
+            db.add_configs(sub_nodes, sub_id=sub["id"], is_manual=False)
+
+            # Add a standalone manual config (must stay strictly outside the subscription)
+            standalone = parse_content("vless://22222222-2222-2222-2222-222222222222@3.3.3.3:443?security=tls#StandaloneOne")
+            db.add_configs(standalone, sub_id=None, is_manual=True)
+
+            # Add a custom manual config INSIDE Sub One
+            custom_in_sub = parse_content("vless://33333333-3333-3333-3333-333333333333@4.4.4.4:443?security=tls#MyManualInSub")
+            db.add_configs(custom_in_sub, sub_id=sub["id"], is_manual=True)
+
+            self.assertEqual(len(db.list_configs(only_single=True)), 1)
+            self.assertEqual(db.list_configs(only_single=True)[0]["name"], "StandaloneOne")
+
+            sub_list = db.list_configs(sub_id=sub["id"])
+            self.assertEqual(len(sub_list), 3)
+            self.assertEqual(db.get_subscription(sub["id"])["manual_count"], 1)
+
+            # Refresh subscription with brand-new synced node -> manual config inside sub MUST survive!
+            refreshed_nodes = parse_content("trojan://newpw@9.9.9.9:443?security=tls#FreshSyncedNode")
+            after = db.replace_subscription_configs(sub["id"], refreshed_nodes)
+            names = {c["name"] for c in after}
+            self.assertIn("FreshSyncedNode", names)
+            self.assertIn("MyManualInSub", names)
+            self.assertNotIn("SubNode1", names)
+            self.assertEqual(len(after), 2)
+            # Standalone config still completely separate
+            self.assertEqual(len(db.list_configs(only_single=True)), 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
