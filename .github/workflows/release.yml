@@ -53,22 +53,20 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: HidiRay ${{ github.ref_name }}
-          generate_release_notes: true
+          generate_release_notes: false
           body: |
             ## 🚀 HidiRay ${{ github.ref_name }}
 
-            ### دانلود سریع (Windows 10/11 x64)
-            - **`HidiRay-Setup.exe`** *(پیشنهادی)* — نصاب کامل ویندوز همراه با فایل‌های تأییدشده `geoip.dat` و `geosite.dat` ایران + گزینه اجرای خودکار با ویندوز.
-            - **`HidiRay.exe`** — نسخه تک‌فایل پرتابل بدون نیاز به نصب.
+            ### دانلود برای ویندوز (64-bit)
+            - **`HidiRay-Setup.exe`** *(پیشنهادی)* — نصاب کامل ویندوز
+            - **`HidiRay.exe`** — نسخه تک‌فایل پرتابل (بدون نیاز به نصب)
 
-            ### ویژگی‌های کلیدی این نسخه
-            - بررسی خودکار بروزرسانی با بنر اطلاع‌رسانی در بالای برنامه
-            - گروه‌های اختصاصی کانفیگ (با نام و آیکون دلخواه، کاملاً جدا از کانفیگ‌های دستی و اشتراک‌ها)
-            - پشتیبانی گسترده از لینک‌های اشتراک (`Happ`, `V2Box`, `Shadowrocket`, `Outline ssconf`, `NekoBox`, `Karing`, `Clash/Mihomo`, `BPB Panel`, `SIP008`, `GitHub blob->raw`, `AnyTLS`)
-            - اصلاح پینگ `1 ms` در حالت TUN با دور زدن کارت شبکه فیزیکی (`IP_UNICAST_IF`)
-            - هاله درخشان و متحرک دور دکمه اتصال هنگام متصل بودن + تیک سبز اتصال روی Taskbar ویندوز
-            - تم سه‌بعدی **ونوم ۳D (`Venom 3D`)** (مجموع ۱۰ تم سه‌بعدی)
-            - پاک‌سازی خودکار هسته‌های سرگردان، Windows Job Object و انتخاب خودکار پورت آزاد برای جلوگیری از خطای `bind: address already in use`
+            ### امکانات این نسخه
+            - بررسی خودکار بروزرسانی با اعلان در بالای برنامه
+            - ساخت گروه‌های اختصاصی برای دسته‌بندی کانفیگ‌ها
+            - پشتیبانی از لینک‌های اشتراک `Hiddify`، `Happ`، `V2Box`، `Shadowrocket`، `Outline`، `Clash`، `BPB` و پروتکل `AnyTLS`
+            - تم سه‌بعدی جدید **ونوم ۳D** و هاله متحرک دکمه اتصال
+            - نمایش تیک سبز اتصال روی Taskbar و گزینه اجرا همراه با ویندوز
           files: |
             dist/HidiRay-Setup.exe
             dist/HidiRay.exe
