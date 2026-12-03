@@ -23,15 +23,20 @@ except ImportError:  # pragma: no cover
 SUPPORTED_SCHEMES = (
     "vless://",
     "vmess://",
+    "v2ray://",
     "trojan://",
     "ss://",
     "hy2://",
     "hysteria2://",
+    "hysteria://",
     "tuic://",
+    "anytls://",
     "wireguard://",
     "wg://",
+    "warp://",
     "socks://",
     "socks5://",
+    "socks4://",
 )
 
 FLAG_PATTERN = re.compile(r"([\U0001F1E6-\U0001F1FF]{2})")
@@ -560,6 +565,28 @@ def parse_socks(uri: str) -> dict[str, Any]:
     })
 
 
+def parse_anytls(uri: str) -> dict[str, Any]:
+    parsed = urlparse(uri)
+    if not parsed.hostname:
+        raise ValueError("AnyTLS URI missing hostname")
+    qs = parse_qs(parsed.query, keep_blank_values=True)
+    name = unquote(parsed.fragment) if parsed.fragment else f"AnyTLS {parsed.hostname}"
+    return _normalize_config({
+        "name": name,
+        "protocol": "anytls",
+        "address": parsed.hostname,
+        "port": parsed.port or 443,
+        "password": unquote(parsed.username or ""),
+        "network": "tcp",
+        "security": "tls",
+        "sni": _first(qs, "sni", "peer", default=parsed.hostname),
+        "fingerprint": _first(qs, "fp", "fingerprint"),
+        "alpn": unquote(_first(qs, "alpn")),
+        "allow_insecure": _to_bool(_first(qs, "insecure", "allowInsecure")),
+        "raw_uri": uri,
+    })
+
+
 def parse_uri(uri: str) -> dict[str, Any] | None:
     """Parse a single proxy URI into normalized config dict, or None if invalid."""
     line = uri.strip()
@@ -569,19 +596,21 @@ def parse_uri(uri: str) -> dict[str, Any] | None:
     try:
         if low.startswith("vless://"):
             return parse_vless(line)
-        if low.startswith("vmess://"):
-            return parse_vmess(line)
+        if low.startswith("vmess://") or low.startswith("v2ray://"):
+            return parse_vmess("vmess://" + line.split("://", 1)[1])
         if low.startswith("trojan://"):
             return parse_trojan(line)
         if low.startswith("ss://"):
             return parse_shadowsocks(line)
-        if low.startswith("hy2://") or low.startswith("hysteria2://"):
-            return parse_hysteria2(line)
+        if low.startswith(("hy2://", "hysteria2://", "hysteria://")):
+            return parse_hysteria2("hysteria2://" + line.split("://", 1)[1])
         if low.startswith("tuic://"):
             return parse_tuic(line)
-        if low.startswith("wireguard://") or low.startswith("wg://"):
+        if low.startswith("anytls://"):
+            return parse_anytls(line)
+        if low.startswith(("wireguard://", "wg://", "warp://")):
             return parse_wireguard(line)
-        if low.startswith("socks://") or low.startswith("socks5://"):
+        if low.startswith(("socks://", "socks5://", "socks4://")):
             return parse_socks(line)
     except Exception:
         return None
@@ -711,6 +740,15 @@ def config_to_uri(cfg: dict[str, Any]) -> str:
         }
         pk = quote(str(extra.get("private_key") or cfg.get("password") or ""), safe="")
         return f"wireguard://{pk}@{host_fmt}:{port}?{_q(params)}#{name}"
+
+    if proto == "anytls":
+        params = {
+            "sni": cfg.get("sni"),
+            "fp": cfg.get("fingerprint"),
+            "alpn": cfg.get("alpn"),
+            "insecure": "1" if cfg.get("allow_insecure") else "",
+        }
+        return f"anytls://{quote(str(cfg.get('password', '')), safe='')}@{host_fmt}:{port}?{_q(params)}#{name}"
 
     if proto == "socks":
         u = quote(str(cfg.get("uuid", "")), safe="")
@@ -883,155 +921,228 @@ def _parse_clash_proxy(p: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def _parse_singbox_or_xray_json(obj: Any) -> list[dict[str, Any]]:
-    """Extract proxy nodes from a sing-box or Xray JSON document."""
+def _parse_singbox_or_xray_json(obj: Any, parent_remark: str = "") -> list[dict[str, Any]]:
+    """Extract proxy nodes from Xray JSON, sing-box JSON (outbounds + endpoints),
+    BPB/Hiddify JSON arrays of full configs, SIP008 Shadowsocks JSON, or Outline ssconf JSON."""
     results: list[dict[str, Any]] = []
+
     if isinstance(obj, list):
-        outbounds = obj
-    elif isinstance(obj, dict):
-        if "outbounds" in obj and isinstance(obj["outbounds"], list):
-            outbounds = obj["outbounds"]
-        elif "type" in obj or "protocol" in obj:
-            outbounds = [obj]
-        else:
-            return []
-    else:
+        # Could be a list of raw outbounds OR a list of full Xray/sing-box config objects (BPB Panel / Fragment subs!)
+        for item in obj:
+            if isinstance(item, dict) and ("outbounds" in item or "endpoints" in item or "servers" in item):
+                rem = str(item.get("remarks") or item.get("remark") or item.get("name") or "").strip()
+                results.extend(_parse_singbox_or_xray_json(item, parent_remark=rem))
+            elif isinstance(item, dict):
+                results.extend(_parse_singbox_or_xray_json([item], parent_remark=parent_remark) if "outbounds" in item else _parse_single_json_outbound(item, parent_remark))
+        return results
+
+    if not isinstance(obj, dict):
         return []
 
-    skip_types = {"direct", "block", "dns", "dns-out", "freedom", "blackhole", "selector", "urltest"}
+    # 1. SIP008 Shadowsocks JSON ({"version": 1, "servers": [...]})
+    if isinstance(obj.get("servers"), list):
+        for srv in obj["servers"]:
+            if isinstance(srv, dict) and srv.get("server") and srv.get("password"):
+                results.append(_normalize_config({
+                    "name": str(srv.get("remarks") or srv.get("remark") or srv.get("name") or f"SS {srv['server']}"),
+                    "protocol": "shadowsocks",
+                    "address": str(srv["server"]),
+                    "port": _to_int(srv.get("server_port"), 8388),
+                    "method": str(srv.get("method") or "chacha20-ietf-poly1305"),
+                    "password": str(srv.get("password") or ""),
+                }))
+        if results:
+            return results
+
+    # 2. Outline single-key JSON (returned by ssconf:// URLs: {"server": ..., "server_port": ..., "password": ..., "method": ...})
+    if "server" in obj and "server_port" in obj and "password" in obj and "method" in obj and "type" not in obj:
+        return [_normalize_config({
+            "name": str(obj.get("remarks") or obj.get("name") or parent_remark or f"Outline {obj['server']}"),
+            "protocol": "shadowsocks",
+            "address": str(obj["server"]),
+            "port": _to_int(obj.get("server_port"), 443),
+            "method": str(obj.get("method") or "chacha20-ietf-poly1305"),
+            "password": str(obj.get("password") or ""),
+        })]
+
+    # 3. sing-box 1.12–1.14 top-level endpoints (WireGuard)
+    if isinstance(obj.get("endpoints"), list):
+        for ep in obj["endpoints"]:
+            if isinstance(ep, dict) and str(ep.get("type", "")).lower() == "wireguard":
+                peers = ep.get("peers") or []
+                peer = peers[0] if peers and isinstance(peers[0], dict) else {}
+                addr = str(peer.get("address") or ep.get("server") or "")
+                if addr:
+                    local_addr = ep.get("address") or ["172.16.0.2/32"]
+                    results.append(_normalize_config({
+                        "name": str(ep.get("tag") or parent_remark or f"WG {addr}"),
+                        "protocol": "wireguard",
+                        "address": addr,
+                        "port": _to_int(peer.get("port") or ep.get("server_port"), 51820),
+                        "password": str(ep.get("private_key") or ""),
+                        "network": "udp",
+                        "extra": {
+                            "private_key": str(ep.get("private_key") or ""),
+                            "public_key": str(peer.get("public_key") or ""),
+                            "preshared_key": str(peer.get("pre_shared_key") or ""),
+                            "local_address": ",".join(local_addr) if isinstance(local_addr, list) else str(local_addr),
+                            "mtu": _to_int(ep.get("mtu"), 1280),
+                            "reserved": peer.get("reserved") or [],
+                        },
+                    }))
+
+    outbounds: list[Any] = []
+    if "outbounds" in obj and isinstance(obj["outbounds"], list):
+        outbounds = obj["outbounds"]
+    elif "type" in obj or "protocol" in obj:
+        outbounds = [obj]
+
+    rem = str(obj.get("remarks") or obj.get("remark") or parent_remark or "").strip()
     for ob in outbounds:
-        if not isinstance(ob, dict):
-            continue
-        # sing-box outbound style
-        if "type" in ob and "server" in ob:
-            otype = str(ob.get("type", "")).lower()
-            if otype in skip_types:
-                continue
-            tls = ob.get("tls") or {}
-            reality = tls.get("reality") or {}
-            transport = ob.get("transport") or {}
-            security = "none"
-            if tls.get("enabled"):
-                security = "reality" if reality.get("enabled") else "tls"
-            alpn = tls.get("alpn")
-            alpn_str = ",".join(alpn) if isinstance(alpn, list) else str(alpn or "")
-            net = str(transport.get("type") or ("udp" if otype in ("hysteria2", "tuic", "wireguard") else "tcp")).lower()
-            headers = transport.get("headers") or {}
-            host = headers.get("Host") or headers.get("host") or ""
-            if isinstance(host, list):
-                host = host[0] if host else ""
-            extra: dict[str, Any] = {}
-            if otype == "hysteria2" and isinstance(ob.get("obfs"), dict):
-                extra["obfs"] = ob["obfs"].get("type", "")
-                extra["obfs_password"] = ob["obfs"].get("password", "")
-            elif otype == "tuic":
-                extra["congestion_control"] = ob.get("congestion_control", "bbr")
-                extra["udp_relay_mode"] = ob.get("udp_relay_mode", "native")
-            elif otype == "wireguard":
-                extra = {
-                    "private_key": ob.get("private_key", ""),
-                    "public_key": ob.get("peer_public_key", ""),
-                    "local_address": ",".join(ob.get("local_address", ["172.16.0.2/32"])),
-                    "mtu": ob.get("mtu", 1280),
-                    "reserved": ob.get("reserved", []),
-                }
+        if isinstance(ob, dict):
+            results.extend(_parse_single_json_outbound(ob, rem))
+    return results
+
+
+def _parse_single_json_outbound(ob: dict[str, Any], parent_remark: str = "") -> list[dict[str, Any]]:
+    """Parse one sing-box or Xray outbound dict."""
+    results: list[dict[str, Any]] = []
+    skip_types = {"direct", "block", "dns", "dns-out", "freedom", "blackhole", "selector", "urltest", "fragment"}
+    # sing-box outbound style
+    if "type" in ob and "server" in ob:
+        otype = str(ob.get("type", "")).lower()
+        if otype in skip_types:
+            return []
+        tls = ob.get("tls") or {}
+        reality = tls.get("reality") or {}
+        transport = ob.get("transport") or {}
+        security = "none"
+        if tls.get("enabled"):
+            security = "reality" if reality.get("enabled") else "tls"
+        alpn = tls.get("alpn")
+        alpn_str = ",".join(alpn) if isinstance(alpn, list) else str(alpn or "")
+        net = str(transport.get("type") or ("udp" if otype in ("hysteria2", "tuic", "wireguard") else "tcp")).lower()
+        headers = transport.get("headers") or {}
+        host = headers.get("Host") or headers.get("host") or transport.get("host") or ""
+        if isinstance(host, list):
+            host = host[0] if host else ""
+        extra: dict[str, Any] = {}
+        if otype == "hysteria2" and isinstance(ob.get("obfs"), dict):
+            extra["obfs"] = ob["obfs"].get("type", "")
+            extra["obfs_password"] = ob["obfs"].get("password", "")
+        elif otype == "tuic":
+            extra["congestion_control"] = ob.get("congestion_control", "bbr")
+            extra["udp_relay_mode"] = ob.get("udp_relay_mode", "native")
+        elif otype == "wireguard":
+            extra = {
+                "private_key": ob.get("private_key", ""),
+                "public_key": ob.get("peer_public_key", ""),
+                "local_address": ",".join(ob.get("local_address", ["172.16.0.2/32"])),
+                "mtu": ob.get("mtu", 1280),
+                "reserved": ob.get("reserved", []),
+            }
+        tag = str(ob.get("tag") or "")
+        name = parent_remark if (parent_remark and tag.lower() in ("", "proxy", "out", "outbound")) else (tag or parent_remark or f"{otype} {ob.get('server')}")
+        results.append(_normalize_config({
+            "name": name,
+            "protocol": "shadowsocks" if otype == "ss" else otype,
+            "address": str(ob.get("server")),
+            "port": _to_int(ob.get("server_port"), 443),
+            "uuid": str(ob.get("uuid") or ob.get("username") or ""),
+            "password": str(ob.get("password") or ob.get("private_key") or ""),
+            "method": str(ob.get("method") or ""),
+            "encryption": str(ob.get("security") or ""),
+            "flow": str(ob.get("flow") or ""),
+            "network": net,
+            "host": str(host),
+            "path": str(transport.get("path") or ""),
+            "service_name": str(transport.get("service_name") or ""),
+            "security": security,
+            "sni": str(tls.get("server_name") or ""),
+            "fingerprint": str((tls.get("utls") or {}).get("fingerprint") or ""),
+            "alpn": alpn_str,
+            "allow_insecure": _to_bool(tls.get("insecure")),
+            "pbk": str(reality.get("public_key") or ""),
+            "sid": str(reality.get("short_id") or ""),
+            "extra": extra,
+            "raw_outbound": ob,
+        }))
+    # Xray outbound style
+    elif "protocol" in ob:
+        proto = str(ob.get("protocol", "")).lower()
+        if proto in skip_types:
+            return []
+        settings = ob.get("settings") or {}
+        stream = ob.get("streamSettings") or {}
+        net = str(stream.get("network") or "tcp").lower()
+        security = str(stream.get("security") or "none").lower()
+        tls_s = stream.get("tlsSettings") or {}
+        reality_s = stream.get("realitySettings") or {}
+        ws_s = stream.get("wsSettings") or {}
+        grpc_s = stream.get("grpcSettings") or {}
+        xhttp_s = stream.get("xhttpSettings") or stream.get("splithttpSettings") or {}
+        hu_s = stream.get("httpupgradeSettings") or {}
+        ws_headers = ws_s.get("headers") or {}
+
+        host = ws_headers.get("Host") or ws_headers.get("host") or xhttp_s.get("host") or hu_s.get("host") or ""
+        path = ws_s.get("path") or xhttp_s.get("path") or hu_s.get("path") or ""
+        service_name = grpc_s.get("serviceName") or ""
+        sni = reality_s.get("serverName") or tls_s.get("serverName") or ""
+        fp = reality_s.get("fingerprint") or tls_s.get("fingerprint") or ""
+        alpn_list = tls_s.get("alpn") or []
+        alpn_str = ",".join(alpn_list) if isinstance(alpn_list, list) else str(alpn_list)
+
+        tag = str(ob.get("tag") or f"{proto}")
+        if proto in ("vless", "vmess") and settings.get("vnext"):
+            vnext = settings["vnext"][0]
+            user = (vnext.get("users") or [{}])[0]
+            nm = parent_remark or (tag if tag.lower() != "proxy" else f"{proto.upper()} {vnext.get('address')}")
             results.append(_normalize_config({
-                "name": str(ob.get("tag") or f"{otype} {ob.get('server')}"),
-                "protocol": "shadowsocks" if otype == "ss" else otype,
-                "address": str(ob.get("server")),
-                "port": _to_int(ob.get("server_port"), 443),
-                "uuid": str(ob.get("uuid") or ob.get("username") or ""),
-                "password": str(ob.get("password") or ob.get("private_key") or ""),
-                "method": str(ob.get("method") or ""),
-                "encryption": str(ob.get("security") or ""),
-                "flow": str(ob.get("flow") or ""),
+                "name": nm,
+                "protocol": proto,
+                "address": vnext.get("address", ""),
+                "port": vnext.get("port", 443),
+                "uuid": user.get("id", ""),
+                "encryption": user.get("encryption") or user.get("security") or ("none" if proto == "vless" else "auto"),
+                "flow": user.get("flow", ""),
+                "alter_id": user.get("alterId", 0),
                 "network": net,
-                "host": str(host),
-                "path": str(transport.get("path") or ""),
-                "service_name": str(transport.get("service_name") or ""),
+                "host": host,
+                "path": path,
+                "service_name": service_name,
                 "security": security,
-                "sni": str(tls.get("server_name") or ""),
-                "fingerprint": str((tls.get("utls") or {}).get("fingerprint") or ""),
+                "sni": sni,
+                "fingerprint": fp,
                 "alpn": alpn_str,
-                "allow_insecure": _to_bool(tls.get("insecure")),
-                "pbk": str(reality.get("public_key") or ""),
-                "sid": str(reality.get("short_id") or ""),
-                "extra": extra,
+                "allow_insecure": _to_bool(tls_s.get("allowInsecure")),
+                "pbk": reality_s.get("publicKey", ""),
+                "sid": reality_s.get("shortId", ""),
+                "spx": reality_s.get("spiderX", ""),
                 "raw_outbound": ob,
             }))
-        # Xray outbound style
-        elif "protocol" in ob:
-            proto = str(ob.get("protocol", "")).lower()
-            if proto in skip_types:
-                continue
-            settings = ob.get("settings") or {}
-            stream = ob.get("streamSettings") or {}
-            net = str(stream.get("network") or "tcp").lower()
-            security = str(stream.get("security") or "none").lower()
-            tls_s = stream.get("tlsSettings") or {}
-            reality_s = stream.get("realitySettings") or {}
-            ws_s = stream.get("wsSettings") or {}
-            grpc_s = stream.get("grpcSettings") or {}
-            xhttp_s = stream.get("xhttpSettings") or stream.get("splithttpSettings") or {}
-            ws_headers = ws_s.get("headers") or {}
-
-            host = ws_headers.get("Host") or ws_headers.get("host") or xhttp_s.get("host") or ""
-            path = ws_s.get("path") or xhttp_s.get("path") or ""
-            service_name = grpc_s.get("serviceName") or ""
-            sni = reality_s.get("serverName") or tls_s.get("serverName") or ""
-            fp = reality_s.get("fingerprint") or tls_s.get("fingerprint") or ""
-            alpn_list = tls_s.get("alpn") or []
-            alpn_str = ",".join(alpn_list) if isinstance(alpn_list, list) else str(alpn_list)
-
-            tag = str(ob.get("tag") or f"{proto}")
-            if proto in ("vless", "vmess") and settings.get("vnext"):
-                vnext = settings["vnext"][0]
-                user = (vnext.get("users") or [{}])[0]
-                results.append(_normalize_config({
-                    "name": tag if tag != "proxy" else f"{proto.upper()} {vnext.get('address')}",
-                    "protocol": proto,
-                    "address": vnext.get("address", ""),
-                    "port": vnext.get("port", 443),
-                    "uuid": user.get("id", ""),
-                    "encryption": user.get("encryption") or user.get("security") or ("none" if proto == "vless" else "auto"),
-                    "flow": user.get("flow", ""),
-                    "alter_id": user.get("alterId", 0),
-                    "network": net,
-                    "host": host,
-                    "path": path,
-                    "service_name": service_name,
-                    "security": security,
-                    "sni": sni,
-                    "fingerprint": fp,
-                    "alpn": alpn_str,
-                    "allow_insecure": _to_bool(tls_s.get("allowInsecure")),
-                    "pbk": reality_s.get("publicKey", ""),
-                    "sid": reality_s.get("shortId", ""),
-                    "spx": reality_s.get("spiderX", ""),
-                    "raw_outbound": ob,
-                }))
-            elif proto in ("trojan", "shadowsocks") and settings.get("servers"):
-                srv = settings["servers"][0]
-                results.append(_normalize_config({
-                    "name": tag if tag != "proxy" else f"{proto.upper()} {srv.get('address')}",
-                    "protocol": proto,
-                    "address": srv.get("address", ""),
-                    "port": srv.get("port", 443),
-                    "password": srv.get("password", ""),
-                    "method": srv.get("method", ""),
-                    "network": net,
-                    "host": host,
-                    "path": path,
-                    "service_name": service_name,
-                    "security": security,
-                    "sni": sni,
-                    "fingerprint": fp,
-                    "alpn": alpn_str,
-                    "allow_insecure": _to_bool(tls_s.get("allowInsecure")),
-                    "pbk": reality_s.get("publicKey", ""),
-                    "sid": reality_s.get("shortId", ""),
-                    "raw_outbound": ob,
-                }))
+        elif proto in ("trojan", "shadowsocks") and settings.get("servers"):
+            srv = settings["servers"][0]
+            nm = parent_remark or (tag if tag.lower() != "proxy" else f"{proto.upper()} {srv.get('address')}")
+            results.append(_normalize_config({
+                "name": nm,
+                "protocol": proto,
+                "address": srv.get("address", ""),
+                "port": srv.get("port", 443),
+                "password": srv.get("password", ""),
+                "method": srv.get("method", ""),
+                "network": net,
+                "host": host,
+                "path": path,
+                "service_name": service_name,
+                "security": security,
+                "sni": sni,
+                "fingerprint": fp,
+                "alpn": alpn_str,
+                "allow_insecure": _to_bool(tls_s.get("allowInsecure")),
+                "pbk": reality_s.get("publicKey", ""),
+                "sid": reality_s.get("shortId", ""),
+                "raw_outbound": ob,
+            }))
     return results
 
 
@@ -1058,11 +1169,11 @@ def parse_content(text: str) -> list[dict[str, Any]]:
     # 2. Direct lines (or URIs embedded in Telegram messages / concatenated on one line)
     # Guard short schemes (ss/wg) with negative lookbehind so "vless://" / "vmess://" are never split
     scheme_split_re = re.compile(
-        r"(?=(?:vless|vmess|trojan|hysteria2|hy2|tuic|wireguard|socks5|socks)://|(?<![a-zA-Z0-9+.-])(?:ss|wg)://)",
+        r"(?=(?:vless|vmess|v2ray|trojan|hysteria2|hysteria|hy2|tuic|anytls|wireguard|warp|socks5|socks4|socks)://|(?<![a-zA-Z0-9+.-])(?:ss|wg)://)",
         re.IGNORECASE,
     )
     scheme_find_re = re.compile(
-        r"((?:(?:vless|vmess|trojan|hysteria2|hy2|tuic|wireguard|socks5|socks)|(?<![a-zA-Z0-9+.-])(?:ss|wg))://[^\s`\"'<>]+)",
+        r"((?:(?:vless|vmess|v2ray|trojan|hysteria2|hysteria|hy2|tuic|anytls|wireguard|warp|socks5|socks4|socks)|(?<![a-zA-Z0-9+.-])(?:ss|wg))://[^\s`\"'<>]+)",
         re.IGNORECASE,
     )
 
@@ -1108,56 +1219,117 @@ def parse_content(text: str) -> list[dict[str, Any]]:
         except Exception:
             pass
 
-    # 4. Base64-encoded subscription payload
-    try:
-        decoded = safe_b64decode_str(stripped)
-        if decoded and any(s in decoded.lower() for s in SUPPORTED_SCHEMES):
-            b64_nodes = _extract_uris(decoded)
-            if b64_nodes:
-                return b64_nodes
-        # Maybe base64-encoded JSON or YAML
-        if decoded.strip().startswith("{"):
-            parsed_json = _parse_singbox_or_xray_json(json.loads(decoded))
-            if parsed_json:
-                return parsed_json
-    except Exception:
-        pass
+    # 4. Base64-encoded subscription payload (strip leading #profile-title / #subscription-userinfo comment lines first!)
+    b64_candidate = "\n".join(
+        ln for ln in stripped.splitlines() if ln.strip() and not ln.strip().startswith("#")
+    ).strip()
+    if b64_candidate:
+        try:
+            decoded = safe_b64decode_str(b64_candidate)
+            if decoded and any(s in decoded.lower() for s in SUPPORTED_SCHEMES):
+                b64_nodes = _extract_uris(decoded)
+                if b64_nodes:
+                    return b64_nodes
+            dec_strip = decoded.strip()
+            if dec_strip.startswith("{") or dec_strip.startswith("["):
+                parsed_json = _parse_singbox_or_xray_json(json.loads(dec_strip))
+                if parsed_json:
+                    return parsed_json
+            if yaml is not None and "proxies:" in dec_strip:
+                doc = yaml.safe_load(dec_strip)
+                if isinstance(doc, dict) and isinstance(doc.get("proxies"), list):
+                    clash_nodes = [c for p in doc["proxies"] if isinstance(p, dict) and (c := _parse_clash_proxy(p))]
+                    if clash_nodes:
+                        return clash_nodes
+        except Exception:
+            pass
 
     return []
 
 
+def _normalize_github_raw_url(url: str) -> str:
+    """Convert standard GitHub web blob URLs into raw.githubusercontent.com URLs automatically."""
+    m = re.match(r"^https?://github\.com/([^/]+)/([^/]+)/blob/(.+)$", url, re.IGNORECASE)
+    if m:
+        return f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{m.group(3)}"
+    return url
+
+
 def unwrap_subscription_url(text: str) -> str:
-    """Extract & unwrap a subscription HTTP(S) URL from direct URL, deep-links (hiddify://, v2rayng://, sub://), or Telegram text."""
+    """Extract & unwrap subscription HTTP(S) URLs from direct URLs, GitHub blob links,
+    Outline ssconf://, Happ, V2Box, Shadowrocket, Hiddify, v2rayNG, NekoBox, Karing,
+    Clash/Mihomo/FlClash, FoXray, Streisand, sing-box, v2RayTun, or Telegram messages."""
     s = (text or "").strip().lstrip("\ufeff")
     if not s:
         return ""
     low = s.lower()
-    # sub://base64(url)
+
+    # Outline dynamic access key: ssconf://example.com/key.json -> https://example.com/key.json
+    if low.startswith("ssconf://"):
+        return "https://" + s[9:].split("#", 1)[0].strip()
+
+    # sub://base64(url) (Shadowrocket / Streisand often append ?remark=... or #label)
     if low.startswith("sub://"):
         try:
-            dec = safe_b64decode_str(s[6:].split("#", 1)[0]).strip()
+            b64_part = s[6:].split("#", 1)[0].split("?", 1)[0].strip()
+            dec = safe_b64decode_str(b64_part).strip()
             if dec.lower().startswith(("http://", "https://")):
-                return dec
+                return _normalize_github_raw_url(dec)
         except Exception:
             pass
-    # Deep links like hiddify://import/https://... or v2rayng://install-sub?url=https://...
-    for prefix in ("hiddify://import/", "streisand://import/", "sing-box://import-remote-profile?url="):
+
+    # Shadowrocket wrapped sub:// or https://
+    if low.startswith("shadowrocket://add/"):
+        inner = s[len("shadowrocket://add/"):].strip()
+        return unwrap_subscription_url(inner)
+
+    # Path-embedded deep links (Hiddify, Happ, Streisand, v2RayTun, sing-box, Outline)
+    for prefix in (
+        "hiddify://import/",
+        "happ://add/",
+        "streisand://import/",
+        "v2raytun://import/",
+        "sing-box://import-remote-profile?url=",
+        "outline://",
+    ):
         if low.startswith(prefix):
             inner = unquote(s[len(prefix):].split("#", 1)[0]).strip()
-            if inner.lower().startswith(("http://", "https://")):
-                return inner
-    if low.startswith(("hiddify://", "v2rayng://", "v2rayn://", "clash://", "sing-box://")):
+            if inner.lower().startswith(("http://", "https://", "ssconf://", "sub://")):
+                return unwrap_subscription_url(inner)
+
+    # Query-parameter deep links (v2rayNG, v2rayN, V2Box, NekoBox, NekoRay, Matsuri, Karing, Clash/Mihomo/FlClash, FoXray, SagerNet)
+    deep_schemes = (
+        "hiddify://", "happ://", "v2rayng://", "v2rayn://", "v2box://",
+        "clash://", "clashmeta://", "mihomo://", "flclash://",
+        "sing-box://", "nekobox://", "nekoray://", "matsuri://",
+        "karing://", "foxray://", "sn://", "v2raytun://", "streisand://",
+    )
+    if low.startswith(deep_schemes):
         qs = parse_qs(urlparse(s).query)
-        u = _first(qs, "url", "sub", "config")
-        if u and u.lower().startswith(("http://", "https://")):
-            return unquote(u).strip()
+        u = _first(qs, "url", "sub", "config", "link", "profile")
+        if u:
+            u_dec = unquote(u).strip()
+            if u_dec.lower().startswith(("http://", "https://", "ssconf://", "sub://")):
+                return unwrap_subscription_url(u_dec)
+
     # Direct single HTTP(S) URL
     if "\n" not in s and " " not in s and low.startswith(("http://", "https://")):
-        return s
-    # Embedded HTTP(S) URL inside copied message (only if no proxy URIs exist)
+        return _normalize_github_raw_url(s)
+
+    # Embedded HTTP(S) / deep-link URL inside copied Telegram message
+    m_deep = re.search(
+        r"((?:ssconf|sub|hiddify|happ|v2rayng|v2box|shadowrocket|karing|clash|sing-box|v2raytun)://[^\s<>\"'`]+)",
+        s,
+        re.IGNORECASE,
+    )
+    if m_deep:
+        unwrapped = unwrap_subscription_url(m_deep.group(1).rstrip(".,;)"))
+        if unwrapped:
+            return unwrapped
+
     m = re.search(r"(https?://[^\s<>\"'`]+)", s, re.IGNORECASE)
     if m:
-        return m.group(1).rstrip(".,;)")
+        return _normalize_github_raw_url(m.group(1).rstrip(".,;)"))
     return ""
 
 

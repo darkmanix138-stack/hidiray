@@ -3,6 +3,7 @@
 (function () {
   const THEME_LIST = [
     { id: "dark", key: "themeDark", c1: "#0d9488", c2: "#6ee7b7", c3: "#10b981", glow: "rgba(16,185,129,0.55)" },
+    { id: "venom", key: "themeVenom", c1: "#09060e", c2: "#f8fafc", c3: "#f43f5e", glow: "rgba(244,63,94,0.68)", isVenom: true },
     { id: "cyber", key: "themeCyber", c1: "#ec4899", c2: "#67e8f9", c3: "#a855f7", glow: "rgba(168,85,247,0.58)" },
     { id: "matrix", key: "themeMatrix", c1: "#15803d", c2: "#bbf7d0", c3: "#22c55e", glow: "rgba(34,197,94,0.6)" },
     { id: "galaxy", key: "themeGalaxy", c1: "#f472b6", c2: "#c7d2fe", c3: "#818cf8", glow: "rgba(129,140,248,0.58)" },
@@ -15,20 +16,25 @@
 
   const S = {
     view: "home",
-    version: "1.1.0",
+    version: "1.2.0",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
+    updateInfo: { checked: false, has_update: false, latest_version: "1.2.0", download_url: "", release_url: "" },
+    updateDismissed: false,
+    checkingUpdate: false,
     state: { status: "disconnected", proxy_mode: "system", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },
     settings: {},
     subscriptions: [],
+    groups: [],
     configs: [],
     routing_rules: [],
     cores: { xray: {}, "sing-box": {}, geo: {} },
     logs: [],
     activeConfigJson: null,
 
-    // View-local state (Strictly separated: 'single' OR 'sub:<id>' — never mixed!)
+    // View-local state (Strictly separated: 'single' OR 'grp:<id>' OR 'sub:<id>' — never mixed!)
     cfgTab: "single",
+    homeGroupId: null,
     cfgSearch: "",
     cfgProto: "all",
     cfgSort: "default",
@@ -73,9 +79,11 @@
     S.version = data.version || S.version;
     S.author = data.author || S.author;
     S.github = data.github || S.github;
+    S.updateInfo = data.update || S.updateInfo;
     S.state = data.state || S.state;
     S.settings = data.settings || {};
     S.subscriptions = data.subscriptions || [];
+    S.groups = data.groups || [];
     S.configs = data.configs || [];
     S.routing_rules = data.routing_rules || [];
     S.cores = data.cores || S.cores;
@@ -85,6 +93,7 @@
     window.applyLanguage(S.settings.language || "fa");
     applyTheme(S.settings.theme || "dark");
     updateChromeStatus();
+    renderUpdateBanner();
     renderCurrentView();
     ensureCorePollingIfDownloading();
   }
@@ -217,24 +226,71 @@
       await refreshLists();
     });
 
+    es.addEventListener("update", (ev) => {
+      try {
+        S.updateInfo = JSON.parse(ev.data);
+        renderUpdateBanner();
+        if (S.view === "settings") renderSettings();
+      } catch {}
+    });
+
     es.onerror = () => {
       // Browser EventSource reconnects automatically
     };
   }
 
   async function refreshLists() {
-    const [subs, cfgs, settings, rules] = await Promise.all([
+    const [subs, groups, cfgs, settings, rules] = await Promise.all([
       window.API.get("/api/subscriptions"),
+      window.API.get("/api/groups"),
       window.API.get("/api/configs"),
       window.API.get("/api/settings"),
       window.API.get("/api/routing"),
     ]);
     S.subscriptions = subs;
+    S.groups = groups;
     S.configs = cfgs;
     S.settings = settings;
     S.routing_rules = rules;
     updateChromeStatus();
     renderCurrentView();
+  }
+
+  function renderUpdateBanner() {
+    const banner = document.getElementById("updateBanner");
+    const msg = document.getElementById("updateBannerMsg");
+    if (!banner || !msg) return;
+    const info = S.updateInfo || {};
+    if (info.has_update && !S.updateDismissed) {
+      msg.textContent = `🚀 ${window.t("updateAvailable")}: v${info.latest_version} (v${info.current_version || S.version})`;
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+  }
+
+  async function runUpdateCheck(manual = false) {
+    if (S.checkingUpdate) return;
+    S.checkingUpdate = true;
+    if (S.view === "settings") renderSettings();
+    try {
+      const info = await window.API.post("/api/update/check", {});
+      S.updateInfo = info;
+      if (info.has_update) {
+        S.updateDismissed = false;
+        renderUpdateBanner();
+        if (manual) window.toast(`🚀 ${window.t("updateAvailable")}: v${info.latest_version}`);
+      } else if (info.error) {
+        if (manual) window.toast(window.t("updateCheckFailed"), "warn", 4000);
+      } else if (manual) {
+        window.toast(`✓ ${window.t("upToDate")} (v${info.current_version || S.version})`);
+      }
+    } catch {
+      if (manual) window.toast(window.t("updateCheckFailed"), "warn", 4000);
+    } finally {
+      S.checkingUpdate = false;
+      if (S.view === "settings") renderSettings();
+    }
   }
 
   function startLocalTicker() {
@@ -356,6 +412,7 @@
       S.settings.language = next;
       applyTheme(S.settings.theme || "dark");
       updateChromeStatus();
+      renderUpdateBanner();
       updatePageTitle();
       renderCurrentView();
       await window.API.put("/api/settings", { language: next }).catch(() => {});
@@ -404,6 +461,20 @@
     const creditBtn = document.getElementById("btnCreatorCredit");
     if (creditBtn) {
       creditBtn.onclick = () => window.API.post("/api/system/open-url", { url: S.github }).catch(() => {});
+    }
+    const updNowBtn = document.getElementById("btnBannerUpdateNow");
+    if (updNowBtn) {
+      updNowBtn.onclick = () => {
+        const target = (S.updateInfo && (S.updateInfo.download_url || S.updateInfo.release_url)) || `${S.github}/releases/latest`;
+        window.API.post("/api/system/open-url", { url: target }).catch(() => {});
+      };
+    }
+    const updDisBtn = document.getElementById("btnBannerDismiss");
+    if (updDisBtn) {
+      updDisBtn.onclick = () => {
+        S.updateDismissed = true;
+        renderUpdateBanner();
+      };
     }
 
     // Global Keyboard Shortcuts (v2rayN power-user feel!)
@@ -475,7 +546,19 @@
 
   async function doClipboardImport() {
     try {
-      const res = await window.API.post("/api/configs/import-clipboard", {});
+      const payload = {};
+      if (S.view === "configs") {
+        const subId = getActiveConfigSubId();
+        const grpId = getActiveConfigGroupId();
+        if (subId) {
+          payload.sub_id = subId;
+          payload.auto_detect_sub = false;
+        } else if (grpId) {
+          payload.group_id = grpId;
+          payload.auto_detect_sub = false;
+        }
+      }
+      const res = await window.API.post("/api/configs/import-clipboard", payload);
       if (res.type === "subscription") {
         window.toast(`${window.t("toastImportedSubs")}: ${res.subscription.name} (${res.nodes_count})`);
       } else {
@@ -564,12 +647,14 @@
     }
   }
 
-  function renderBestServersCardHtml(activeSubId) {
-    // Strictly separate: when Single Configs is selected, ONLY show standalone configs (!c.sub_id);
-    // when a Subscription is selected, ONLY show that subscription's servers!
+  function renderBestServersCardHtml(activeSubId, activeGroupId = null) {
+    // Strictly separate: Manual Configs (!sub_id && !group_id), Custom Group (group_id === gid),
+    // or Subscription (sub_id === sid) — never mixed!
     const pool = (activeSubId
       ? S.configs.filter((c) => c.sub_id === activeSubId)
-      : S.configs.filter((c) => !c.sub_id)
+      : activeGroupId
+      ? S.configs.filter((c) => !c.sub_id && c.group_id === activeGroupId)
+      : S.configs.filter((c) => !c.sub_id && !c.group_id)
     ).slice();
     const ranked = pool
       .filter((c) => Number(c.tcp_ping) > 0)
@@ -736,6 +821,15 @@
     const selectedCfg = getSelectedConfig();
     const autoMode = Boolean(S.settings.auto_select_mode);
     const activeSubId = S.settings.selected_sub_id;
+    // If selected config belongs to a custom group, keep homeGroupId synced unless user chose a sub
+    if (activeSubId) {
+      S.homeGroupId = null;
+    } else if (S.homeGroupId && !S.groups.some((g) => g.id === S.homeGroupId)) {
+      S.homeGroupId = null;
+    } else if (!S.homeGroupId && selectedCfg && !selectedCfg.sub_id && selectedCfg.group_id && S.groups.some((g) => g.id === selectedCfg.group_id)) {
+      S.homeGroupId = selectedCfg.group_id;
+    }
+    const activeGroupId = activeSubId ? null : S.homeGroupId;
 
     const powerLabel = isConn
       ? window.t("tapToDisconnect")
@@ -743,8 +837,13 @@
       ? window.t("connecting")
       : window.t("tapToConnect");
 
+    const singleManualCount = S.configs.filter((c) => !c.sub_id && !c.group_id).length;
     const sourceChips = [
-      `<button class="source-chip ${!activeSubId ? "active" : ""}" data-src="single">${window.t("sourceAll")} (${S.configs.filter((c) => !c.sub_id).length})</button>`,
+      `<button class="source-chip ${!activeSubId && !activeGroupId ? "active" : ""}" data-src="single">${window.t("sourceAll")} (${singleManualCount})</button>`,
+      ...S.groups.map((grp) => {
+        const cnt = S.configs.filter((c) => !c.sub_id && c.group_id === grp.id).length;
+        return `<button class="source-chip ${activeGroupId === grp.id ? "active" : ""}" data-src="grp:${grp.id}">${window.FMT.esc(grp.icon || "📁")} ${window.FMT.esc(grp.name)} (${cnt})</button>`;
+      }),
       ...S.subscriptions.map(
         (sub) =>
           `<button class="source-chip ${activeSubId === sub.id ? "active" : ""}" data-src="sub:${sub.id}">${window.FMT.esc(sub.name)} (${sub.node_count})</button>`
@@ -867,7 +966,7 @@
             <canvas id="trafficCanvas"></canvas>
           </div>
 
-          ${renderBestServersCardHtml(activeSubId)}
+          ${renderBestServersCardHtml(activeSubId, activeGroupId)}
         </div>
 
         <!-- Real Download & Upload Speed Test Widget -->
@@ -907,7 +1006,8 @@
         const src = chip.getAttribute("data-src");
         const wasConnected = S.state.status === "connected";
         if (src === "single") {
-          const firstSingle = S.configs.find((c) => !c.sub_id);
+          S.homeGroupId = null;
+          const firstSingle = S.configs.find((c) => !c.sub_id && !c.group_id);
           await window.API.put("/api/settings", {
             selected_sub_id: null,
             auto_select_mode: false,
@@ -917,7 +1017,21 @@
           if (wasConnected && firstSingle) {
             await connectTo({ config_id: firstSingle.id, auto_mode: false });
           }
+        } else if (src.startsWith("grp:")) {
+          const gid = Number(src.split(":")[1]);
+          S.homeGroupId = gid;
+          const firstGrp = S.configs.find((c) => !c.sub_id && c.group_id === gid);
+          await window.API.put("/api/settings", {
+            selected_sub_id: null,
+            auto_select_mode: false,
+            selected_config_id: firstGrp ? firstGrp.id : S.settings.selected_config_id,
+          });
+          await refreshLists();
+          if (wasConnected && firstGrp) {
+            await connectTo({ config_id: firstGrp.id, auto_mode: false });
+          }
         } else {
+          S.homeGroupId = null;
           const sid = Number(src.split(":")[1]);
           const firstNode = S.configs.find((c) => c.sub_id === sid);
           await window.API.put("/api/settings", {
@@ -943,13 +1057,15 @@
     }
 
     document.getElementById("btnHomeSwitch").onclick = () => {
-      S.cfgTab = activeSubId ? `sub:${activeSubId}` : "single";
+      S.cfgTab = activeSubId ? `sub:${activeSubId}` : activeGroupId ? `grp:${activeGroupId}` : "single";
       switchView("configs");
     };
 
     const bestIds = activeSubId
       ? S.configs.filter((c) => c.sub_id === activeSubId).map((c) => c.id)
-      : S.configs.filter((c) => !c.sub_id).map((c) => c.id);
+      : activeGroupId
+      ? S.configs.filter((c) => !c.sub_id && c.group_id === activeGroupId).map((c) => c.id)
+      : S.configs.filter((c) => !c.sub_id && !c.group_id).map((c) => c.id);
     const btnScanOnly = document.getElementById("btnScanBestOnly");
     if (btnScanOnly) btnScanOnly.onclick = () => runFindAndConnectBest(bestIds, false);
     const btnScanConn = document.getElementById("btnScanConnectBest");
@@ -1285,7 +1401,7 @@
   }
 
   /* ==================================================================
-     3. CONFIGS VIEW (Strictly Separated Standalone & Per-Sub Power Table — Zero H-Scroll)
+     3. CONFIGS VIEW (Strictly Separated Standalone, Custom Groups & Per-Sub Power Table)
      ================================================================== */
 
   function getActiveConfigSubId() {
@@ -1296,12 +1412,26 @@
     return null;
   }
 
+  function getActiveConfigGroupId() {
+    if (S.cfgTab && S.cfgTab.startsWith("grp:")) {
+      const gid = Number(S.cfgTab.split(":")[1]);
+      if (S.groups.some((g) => g.id === gid)) return gid;
+    }
+    return null;
+  }
+
   function getFilteredConfigs() {
     const activeSubId = getActiveConfigSubId();
-    // Strictly isolate standalone configs vs each individual subscription!
-    let list = activeSubId
-      ? S.configs.filter((c) => c.sub_id === activeSubId)
-      : S.configs.filter((c) => !c.sub_id);
+    const activeGroupId = getActiveConfigGroupId();
+    // Strictly isolate standalone configs vs each custom group vs each subscription!
+    let list;
+    if (activeSubId) {
+      list = S.configs.filter((c) => c.sub_id === activeSubId);
+    } else if (activeGroupId) {
+      list = S.configs.filter((c) => !c.sub_id && c.group_id === activeGroupId);
+    } else {
+      list = S.configs.filter((c) => !c.sub_id && !c.group_id);
+    }
 
     if (S.cfgProto !== "all") {
       list = list.filter((c) => c.protocol === S.cfgProto);
@@ -1349,24 +1479,43 @@
   function renderConfigs() {
     const el = document.getElementById("viewContainer");
     const activeSubId = getActiveConfigSubId();
-    if (!activeSubId && S.cfgTab !== "single") S.cfgTab = "single";
+    const activeGroupId = getActiveConfigGroupId();
+    if (!activeSubId && !activeGroupId && S.cfgTab !== "single") S.cfgTab = "single";
     const activeSubObj = activeSubId ? S.subscriptions.find((s) => s.id === activeSubId) : null;
+    const activeGroupObj = activeGroupId ? S.groups.find((g) => g.id === activeGroupId) : null;
 
-    const singleCount = S.configs.filter((c) => !c.sub_id).length;
+    const singleCount = S.configs.filter((c) => !c.sub_id && !c.group_id).length;
     const filtered = getFilteredConfigs();
     const activeId = S.state.status === "connected" ? S.state.active_config_id : null;
     const allChecked = filtered.length > 0 && filtered.every((c) => S.selectedIds.has(c.id));
 
-    // Strictly separate tabs: Standalone Manual Configs + one isolated tab per Subscription
+    // Strictly separate tabs: Manual Configs + User-Created Custom Groups + Subscriptions + New Group button
     const tabsHtml = `
-      <button class="group-tab single-tab ${!activeSubId ? "active" : ""}" data-gtab="single">⚡ ${window.t("tabSingle")} (${singleCount})</button>
+      <button class="group-tab single-tab ${!activeSubId && !activeGroupId ? "active" : ""}" data-gtab="single">⚡ ${window.t("tabSingle")} (${singleCount})</button>
+      ${S.groups
+        .map((g) => {
+          const cnt = S.configs.filter((c) => !c.sub_id && c.group_id === g.id).length;
+          return `<button class="group-tab custom-grp-tab ${activeGroupId === g.id ? "active" : ""}" data-gtab="grp:${g.id}">${window.FMT.esc(g.icon || "📁")} ${window.FMT.esc(g.name)} (${cnt})</button>`;
+        })
+        .join("")}
       ${S.subscriptions
         .map((s) => {
           const cnt = S.configs.filter((c) => c.sub_id === s.id).length;
           return `<button class="group-tab ${activeSubId === s.id ? "active" : ""}" data-gtab="sub:${s.id}">📦 ${window.FMT.esc(s.name)} (${cnt})</button>`;
         })
         .join("")}
+      <button class="group-tab group-tab-add" id="btnNewConfigGroup">${window.t("addGroupBtn")}</button>
     `;
+
+    const activeGroupBarHtml = activeGroupObj
+      ? `<div class="group-active-bar">
+          <span style="font-size:12.5px;font-weight:700">${window.FMT.esc(activeGroupObj.icon || "📁")} ${window.FMT.esc(activeGroupObj.name)}</span>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-secondary btn-xs" id="btnEditCurGroup">${window.ICONS.edit} ${window.t("subEdit")}</button>
+            <button class="btn btn-danger btn-xs" id="btnDelCurGroup">${window.ICONS.trash} ${window.t("subDelete")}</button>
+          </div>
+        </div>`
+      : "";
 
     const bulkHtml = S.selectedIds.size
       ? `<div class="bulk-bar">
@@ -1379,6 +1528,12 @@
           </div>
         </div>`
       : "";
+
+    const addBtnLabel = activeSubId
+      ? window.t("addConfigToThisSub")
+      : activeGroupId
+      ? window.t("addConfigToGroup")
+      : window.t("addSingleConfig");
 
     const rowsHtml = filtered.length
       ? `<div class="table-wrap">
@@ -1440,17 +1595,18 @@
           <div class="empty-title">${window.t("noConfigsTitle")}</div>
           <div class="empty-desc">${window.t("noConfigsDesc")}</div>
           <div class="toolbar-group">
-            <button class="btn btn-primary btn-sm" id="btnEmptyAddCfg">${activeSubId ? window.t("addConfigToThisSub") : window.t("addSingleConfig")}</button>
+            <button class="btn btn-primary btn-sm" id="btnEmptyAddCfg">${addBtnLabel}</button>
             <button class="btn btn-secondary btn-sm" id="btnEmptyImport">${window.t("importTextBtn")}</button>
           </div>
         </div>`;
 
     el.innerHTML = `
       <div class="group-tabs">${tabsHtml}</div>
+      ${activeGroupBarHtml}
 
       <div class="view-toolbar compact-toolbar">
         <div class="toolbar-group">
-          <button class="btn btn-primary btn-sm" id="btnNewSingleCfg">${window.ICONS.plus} ${activeSubId ? window.t("addConfigToThisSub") : window.t("addSingleConfig")}</button>
+          <button class="btn btn-primary btn-sm" id="btnNewSingleCfg">${window.ICONS.plus} ${addBtnLabel}</button>
           <button class="btn btn-secondary btn-sm" id="btnImportText">${window.t("importTextBtn")}</button>
           <button class="btn btn-indigo btn-sm" id="btnTcpPingAll">⚡ ${window.t("tcpPingBtn")}</button>
           <button class="btn btn-secondary btn-sm" id="btnFindBestCfg" ${S.findingBest ? "disabled" : ""}>🏆 ${window.t("findBestBtn")}</button>
@@ -1463,7 +1619,7 @@
           <input id="cfgSearchInput" class="input" style="width:155px" value="${window.FMT.esc(S.cfgSearch)}" placeholder="${window.FMT.esc(window.t("searchPlaceholder"))}" />
           <select id="cfgProtoSelect" class="select" style="width:115px">
             <option value="all">${window.t("filterAllProtos")}</option>
-            ${["vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "wireguard", "socks"]
+            ${["vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "wireguard", "socks"]
               .map((p) => `<option value="${p}" ${S.cfgProto === p ? "selected" : ""}>${p.toUpperCase()}</option>`)
               .join("")}
           </select>
@@ -1482,7 +1638,7 @@
     `;
     updatePingProgressDOM();
 
-    // Bind Group Tabs
+    // Bind Group Tabs + New Group button
     el.querySelectorAll("[data-gtab]").forEach((b) => {
       b.onclick = () => {
         S.cfgTab = b.dataset.gtab;
@@ -1490,13 +1646,41 @@
         renderConfigs();
       };
     });
+    const btnNewGrp = document.getElementById("btnNewConfigGroup");
+    if (btnNewGrp) {
+      btnNewGrp.onclick = () =>
+        window.Modals.openGroupEditor(null, async (created) => {
+          await refreshLists();
+          if (created && created.id) {
+            S.cfgTab = `grp:${created.id}`;
+            renderConfigs();
+          }
+        });
+    }
+    const btnEditGrp = document.getElementById("btnEditCurGroup");
+    if (btnEditGrp && activeGroupObj) {
+      btnEditGrp.onclick = () => window.Modals.openGroupEditor(activeGroupObj, refreshLists);
+    }
+    const btnDelGrp = document.getElementById("btnDelCurGroup");
+    if (btnDelGrp && activeGroupObj) {
+      btnDelGrp.onclick = async () => {
+        if (!confirm(window.t("deleteGroupConfirm"))) return;
+        await window.API.del(`/api/groups/${activeGroupObj.id}`);
+        S.cfgTab = "single";
+        await refreshLists();
+      };
+    }
 
     const openAddFormHere = () =>
-      window.Modals.openConfigEditor(null, refreshLists, "form", activeSubId);
+      window.Modals.openConfigEditor(null, refreshLists, "form", activeSubId, activeGroupId);
     const openImportHere = () =>
       window.Modals.openSmartImport(
         refreshLists,
-        activeSubId ? { subId: activeSubId, subName: activeSubObj ? activeSubObj.name : "" } : {}
+        activeSubId
+          ? { subId: activeSubId, subName: activeSubObj ? activeSubObj.name : "" }
+          : activeGroupId
+          ? { groupId: activeGroupId, groupName: activeGroupObj ? activeGroupObj.name : "" }
+          : {}
       );
 
     // Toolbar actions
@@ -1513,7 +1697,11 @@
     };
 
     const scopeBody = () =>
-      activeSubId ? { sub_id: activeSubId } : { only_single: true };
+      activeSubId
+        ? { sub_id: activeSubId }
+        : activeGroupId
+        ? { group_id: activeGroupId }
+        : { only_single: true };
 
     document.getElementById("btnDedup").onclick = async () => {
       const res = await window.API.post("/api/configs/dedup", scopeBody());
@@ -2328,7 +2516,7 @@
               ${THEME_LIST.map(
                 (tm) => `
                   <button type="button" class="theme-orb-item ${(st.theme || "dark") === tm.id ? "active" : ""}" data-st-theme="${tm.id}">
-                    <span class="theme-orb-sphere ${tm.isAmoled ? "orb-amoled" : ""} ${tm.isLight ? "orb-light" : ""}" style="--sw1:${tm.c2};--sw3:${tm.c3};--sw2:${tm.c1};--swglow:${tm.glow || "var(--accent-glow)"}">
+                    <span class="theme-orb-sphere ${tm.isVenom ? "orb-venom" : ""} ${tm.isAmoled ? "orb-amoled" : ""} ${tm.isLight ? "orb-light" : ""}" style="--sw1:${tm.c2};--sw3:${tm.c3};--sw2:${tm.c1};--swglow:${tm.glow || "var(--accent-glow)"}">
                       ${(st.theme || "dark") === tm.id ? '<span style="color:#fff;font-size:17px;font-weight:900;text-shadow:0 1px 6px rgba(0,0,0,.85);position:relative;z-index:2">✓</span>' : ""}
                     </span>
                     <span>${window.t(tm.key)}</span>
@@ -2477,17 +2665,30 @@
           </div>
         </div>
 
-        <!-- About & Creator -->
+        <!-- About, Creator & Check for Updates -->
         <div class="card about-card" style="grid-column:1/-1">
           <div class="about-left">
             <div class="about-title">✨ ${window.t("secAbout")}</div>
             <div class="about-meta">
               <span>${window.t("aboutCreatorLabel")}: <strong class="about-author ltr">${window.FMT.esc(S.author)} (darkmanix138-stack)</strong></span>
               <span class="badge proto-vless ltr">v${window.FMT.esc(S.version)}</span>
+              ${S.updateInfo && S.updateInfo.has_update
+                ? `<span class="badge proto-trojan ltr">🚀 v${window.FMT.esc(S.updateInfo.latest_version)}</span>`
+                : S.updateInfo && S.updateInfo.checked && !S.updateInfo.error
+                ? `<span class="badge proto-socks">✓ ${window.t("upToDate")}</span>`
+                : ""}
             </div>
             <div class="about-desc">${window.t("aboutDesc")}</div>
           </div>
-          <button class="btn btn-secondary btn-sm" id="btnOpenGithub">🌐 ${window.t("aboutGithubBtn")}</button>
+          <div class="toolbar-group">
+            ${S.updateInfo && S.updateInfo.has_update
+              ? `<button class="btn btn-primary btn-sm" id="btnSettingsUpdateNow">🚀 ${window.t("updateBtn")}</button>`
+              : ""}
+            <button class="btn btn-indigo btn-sm" id="btnCheckUpdates" ${S.checkingUpdate ? "disabled" : ""}>
+              🔄 ${S.checkingUpdate ? window.t("checkingUpdates") : window.t("checkUpdatesBtn")}
+            </button>
+            <button class="btn btn-secondary btn-sm" id="btnOpenGithub">🌐 ${window.t("aboutGithubBtn")}</button>
+          </div>
         </div>
       </div>
     `;
@@ -2501,6 +2702,15 @@
     document.getElementById("stStartWin").onchange = (e) => saveSetting({ start_with_windows: e.target.checked });
     document.getElementById("stAutoConn").onchange = (e) => saveSetting({ auto_connect: e.target.checked });
     document.getElementById("stAutoReconn").onchange = (e) => saveSetting({ auto_reconnect: e.target.checked });
+    const chkUpdBtn = document.getElementById("btnCheckUpdates");
+    if (chkUpdBtn) chkUpdBtn.onclick = () => runUpdateCheck(true);
+    const setUpdNow = document.getElementById("btnSettingsUpdateNow");
+    if (setUpdNow) {
+      setUpdNow.onclick = () => {
+        const target = (S.updateInfo && (S.updateInfo.download_url || S.updateInfo.release_url)) || `${S.github}/releases/latest`;
+        window.API.post("/api/system/open-url", { url: target }).catch(() => {});
+      };
+    }
     const ghBtn = document.getElementById("btnOpenGithub");
     if (ghBtn) ghBtn.onclick = () => window.API.post("/api/system/open-url", { url: S.github }).catch(() => {});
     document.getElementById("stSocks").onchange = (e) => saveSetting({ socks_port: Number(e.target.value) || 10808 });

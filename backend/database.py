@@ -99,9 +99,17 @@ class Database:
                     created_at INTEGER DEFAULT 0
                 );
 
+                CREATE TABLE IF NOT EXISTS config_groups (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    icon TEXT DEFAULT '📁',
+                    created_at INTEGER DEFAULT 0
+                );
+
                 CREATE TABLE IF NOT EXISTS configs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     sub_id INTEGER REFERENCES subscriptions(id) ON DELETE CASCADE,
+                    group_id INTEGER REFERENCES config_groups(id) ON DELETE CASCADE,
                     group_name TEXT DEFAULT '',
                     name TEXT NOT NULL,
                     protocol TEXT NOT NULL,
@@ -172,6 +180,8 @@ class Database:
             if "is_manual" not in cols:
                 conn.execute("ALTER TABLE configs ADD COLUMN is_manual INTEGER DEFAULT 0")
                 conn.execute("UPDATE configs SET is_manual = 1 WHERE sub_id IS NULL")
+            if "group_id" not in cols:
+                conn.execute("ALTER TABLE configs ADD COLUMN group_id INTEGER DEFAULT NULL")
             # Seed helpful starter custom routing rules only on brand-new DB
             count_rules = conn.execute("SELECT COUNT(*) FROM routing_rules").fetchone()[0]
             if count_rules == 0:
@@ -322,6 +332,64 @@ class Database:
         return self.list_configs(sub_id=sub_id)
 
     # ------------------------------------------------------------------
+    # Custom Config Groups (User-created isolated folders in Configs)
+    # ------------------------------------------------------------------
+
+    def list_groups(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("""
+                SELECT g.*,
+                       (SELECT COUNT(*) FROM configs c WHERE c.group_id = g.id AND c.sub_id IS NULL) AS node_count
+                FROM config_groups g
+                ORDER BY g.id ASC
+            """).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_group(self, group_id: int) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("""
+                SELECT g.*,
+                       (SELECT COUNT(*) FROM configs c WHERE c.group_id = g.id AND c.sub_id IS NULL) AS node_count
+                FROM config_groups g WHERE g.id = ?
+            """, (group_id,)).fetchone()
+        return dict(row) if row else None
+
+    def create_group(self, name: str, icon: str = "📁") -> dict[str, Any]:
+        clean = (name or "").strip()
+        if not clean:
+            raise ValueError("EMPTY_INPUT")
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO config_groups(name, icon, created_at) VALUES (?, ?, ?)",
+                (clean, (icon or "📁").strip()[:4] or "📁", now),
+            )
+            gid = int(cur.lastrowid)
+        return self.get_group(gid)  # type: ignore
+
+    def update_group(self, group_id: int, patch: dict[str, Any]) -> dict[str, Any] | None:
+        sets, vals = [], []
+        if "name" in patch and str(patch["name"]).strip():
+            sets.append("name = ?")
+            vals.append(str(patch["name"]).strip())
+        if "icon" in patch and str(patch["icon"]).strip():
+            sets.append("icon = ?")
+            vals.append(str(patch["icon"]).strip()[:4])
+        if not sets:
+            return self.get_group(group_id)
+        vals.append(group_id)
+        with self._lock, self._connect() as conn:
+            conn.execute(f"UPDATE config_groups SET {', '.join(sets)} WHERE id = ?", vals)
+        return self.get_group(group_id)
+
+    def delete_group(self, group_id: int) -> bool:
+        with self._lock, self._connect() as conn:
+            # Also explicitly remove configs belonging to this group (safe for migrated DBs without FK cascade)
+            conn.execute("DELETE FROM configs WHERE group_id = ? AND sub_id IS NULL", (group_id,))
+            cur = conn.execute("DELETE FROM config_groups WHERE id = ?", (group_id,))
+            return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
     # Configs (Single & Subscription Nodes)
     # ------------------------------------------------------------------
 
@@ -354,6 +422,7 @@ class Database:
         real_delay: int = 0,
         is_pinned: int = 0,
         is_manual: int | None = None,
+        group_id: int | None = None,
     ) -> int:
         extra = cfg.get("extra") if isinstance(cfg.get("extra"), dict) else {}
         raw_ob = cfg.get("raw_outbound")
@@ -367,16 +436,19 @@ class Database:
             except Exception:
                 raw_uri = ""
         manual_flag = int(is_manual) if is_manual is not None else (1 if (sub_id is None or cfg.get("is_manual")) else 0)
+        eff_group_id = group_id if group_id is not None else cfg.get("group_id")
+        if sub_id is not None:
+            eff_group_id = None
         cur = conn.execute("""
             INSERT INTO configs (
-                sub_id, group_name, name, protocol, address, port,
+                sub_id, group_id, group_name, name, protocol, address, port,
                 uuid, password, method, encryption, flow, alter_id,
                 network, header_type, host, path, service_name, grpc_mode,
                 security, sni, fingerprint, alpn, allow_insecure,
                 pbk, sid, spx, extra_json, raw_uri, raw_outbound_json,
                 flag, country_code, resolved_ip, dedup_key, tcp_ping, real_delay, is_pinned, is_manual, last_tested, created_at
             ) VALUES (
-                ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?,
@@ -385,6 +457,7 @@ class Database:
             )
         """, (
             sub_id,
+            eff_group_id,
             str(cfg.get("group_name") or ""),
             name,
             str(cfg.get("protocol", "vless")).lower(),
@@ -426,11 +499,21 @@ class Database:
         ))
         return int(cur.lastrowid)
 
-    def list_configs(self, sub_id: int | None = None, only_single: bool = False) -> list[dict[str, Any]]:
+    def list_configs(
+        self,
+        sub_id: int | None = None,
+        only_single: bool = False,
+        group_id: int | None = None,
+    ) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            if only_single:
+            if group_id is not None:
                 rows = conn.execute(
-                    "SELECT * FROM configs WHERE sub_id IS NULL ORDER BY is_pinned DESC, id DESC"
+                    "SELECT * FROM configs WHERE sub_id IS NULL AND group_id = ? ORDER BY is_pinned DESC, id DESC",
+                    (group_id,),
+                ).fetchall()
+            elif only_single:
+                rows = conn.execute(
+                    "SELECT * FROM configs WHERE sub_id IS NULL AND group_id IS NULL ORDER BY is_pinned DESC, id DESC"
                 ).fetchall()
             elif sub_id is not None:
                 rows = conn.execute(
@@ -453,13 +536,16 @@ class Database:
         configs: list[dict[str, Any]],
         sub_id: int | None = None,
         is_manual: bool | None = None,
+        group_id: int | None = None,
     ) -> list[dict[str, Any]]:
         now = int(time.time())
         created_ids: list[int] = []
         manual_int = (1 if is_manual else 0) if is_manual is not None else None
         with self._lock, self._connect() as conn:
             for cfg in configs:
-                cid = self._insert_config_row(conn, cfg, sub_id=sub_id, now=now, is_manual=manual_int)
+                cid = self._insert_config_row(
+                    conn, cfg, sub_id=sub_id, now=now, is_manual=manual_int, group_id=group_id
+                )
                 created_ids.append(cid)
         return [c for cid in created_ids if (c := self.get_config(cid)) is not None]
 
@@ -485,7 +571,7 @@ class Database:
         with self._lock, self._connect() as conn:
             conn.execute("""
                 UPDATE configs SET
-                    sub_id=?, group_name=?, name=?, protocol=?, address=?, port=?,
+                    sub_id=?, group_id=?, group_name=?, name=?, protocol=?, address=?, port=?,
                     uuid=?, password=?, method=?, encryption=?, flow=?, alter_id=?,
                     network=?, header_type=?, host=?, path=?, service_name=?, grpc_mode=?,
                     security=?, sni=?, fingerprint=?, alpn=?, allow_insecure=?,
@@ -494,6 +580,7 @@ class Database:
                 WHERE id = ?
             """, (
                 merged.get("sub_id"),
+                merged.get("group_id") if not merged.get("sub_id") else None,
                 str(merged.get("group_name") or ""),
                 str(merged.get("name") or ""),
                 str(merged.get("protocol") or "vless").lower(),
@@ -568,8 +655,13 @@ class Database:
             cur = conn.execute(f"DELETE FROM configs WHERE id IN ({placeholders})", ids)
             return cur.rowcount
 
-    def deduplicate_configs(self, sub_id: int | None = None, only_single: bool = False) -> int:
-        configs = self.list_configs(sub_id=sub_id, only_single=only_single)
+    def deduplicate_configs(
+        self,
+        sub_id: int | None = None,
+        only_single: bool = False,
+        group_id: int | None = None,
+    ) -> int:
+        configs = self.list_configs(sub_id=sub_id, only_single=only_single, group_id=group_id)
         seen: set[str] = set()
         to_delete: list[int] = []
         for c in configs:
@@ -580,8 +672,13 @@ class Database:
                 seen.add(dk)
         return self.delete_configs_batch(to_delete)
 
-    def remove_dead_configs(self, sub_id: int | None = None, only_single: bool = False) -> int:
-        configs = self.list_configs(sub_id=sub_id, only_single=only_single)
+    def remove_dead_configs(
+        self,
+        sub_id: int | None = None,
+        only_single: bool = False,
+        group_id: int | None = None,
+    ) -> int:
+        configs = self.list_configs(sub_id=sub_id, only_single=only_single, group_id=group_id)
         to_delete = [
             int(c["id"]) for c in configs
             if (c.get("tcp_ping") == -1 or c.get("real_delay") == -1)

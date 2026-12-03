@@ -1,12 +1,16 @@
 """Advanced Ping Testing (TCP + Multi-Probe Real Delay), GeoIP Flag Resolution, and Real Download/Upload Speed Test."""
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import ipaddress
 import json
 import os
 import socket
 import ssl
+import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -52,29 +56,153 @@ def _wait_for_port(port: int, proc: subprocess.Popen, timeout: float = 3.0) -> b
 
 
 # ---------------------------------------------------------------------------
-# 1. Upgraded TCP Ping (DNS-excluded + dual-sample best RTT)
+# 1. Upgraded TCP Ping (Physical NIC IP_UNICAST_IF bypass for TUN + Real RTT)
 # ---------------------------------------------------------------------------
 
-def test_tcp_ping(host: str, port: int, timeout: float = 2.8, samples: int = 2) -> int:
-    """Resolve DNS separately and measure accurate TCP connect RTT in ms (best of samples), or -1."""
+_IP_UNICAST_IF = 31  # WinSock IPPROTO_IP option to bind socket to physical NIC, bypassing TUN!
+
+
+def _get_physical_if_index() -> int:
+    """Return the Windows IPv4 interface index of the real physical default gateway NIC (skipping TUN)."""
+    if sys.platform != "win32":
+        return 0
+    try:
+        iphlpapi = ctypes.WinDLL("iphlpapi")
+
+        class MIB_IPFORWARDROW(ctypes.Structure):
+            _fields_ = [
+                ("dwForwardDest", wintypes.DWORD),
+                ("dwForwardMask", wintypes.DWORD),
+                ("dwForwardPolicy", wintypes.DWORD),
+                ("dwForwardNextHop", wintypes.DWORD),
+                ("dwForwardIfIndex", wintypes.DWORD),
+                ("dwForwardType", wintypes.DWORD),
+                ("dwForwardProto", wintypes.DWORD),
+                ("dwForwardAge", wintypes.DWORD),
+                ("dwForwardNextHopAS", wintypes.DWORD),
+                ("dwForwardMetric1", wintypes.DWORD),
+                ("dwForwardMetric2", wintypes.DWORD),
+                ("dwForwardMetric3", wintypes.DWORD),
+                ("dwForwardMetric4", wintypes.DWORD),
+                ("dwForwardMetric5", wintypes.DWORD),
+            ]
+
+        size = wintypes.DWORD(0)
+        iphlpapi.GetIpForwardTable(None, ctypes.byref(size), False)
+        if not size.value:
+            return 0
+        buf = ctypes.create_string_buffer(size.value)
+        if iphlpapi.GetIpForwardTable(buf, ctypes.byref(size), False) != 0:
+            return 0
+        num = struct.unpack_from("<I", buf.raw, 0)[0]
+        row_sz = ctypes.sizeof(MIB_IPFORWARDROW)
+        candidates: list[tuple[int, int]] = []
+        for i in range(num):
+            off = 4 + i * row_sz
+            if off + row_sz > len(buf.raw):
+                break
+            row = MIB_IPFORWARDROW.from_buffer_copy(buf.raw, off)
+            if row.dwForwardDest == 0 and row.dwForwardMask == 0:
+                nh = socket.inet_ntoa(struct.pack("<I", row.dwForwardNextHop))
+                # Skip HidiRayTun (172.19.0.x) and on-link virtual TUN default routes (0.0.0.0)
+                if nh.startswith("172.19.") or nh == "0.0.0.0":
+                    continue
+                candidates.append((int(row.dwForwardMetric1), int(row.dwForwardIfIndex)))
+        candidates.sort()
+        return candidates[0][1] if candidates else 0
+    except Exception:
+        return 0
+
+
+def _is_non_local_ip(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+        return not (ip.is_loopback or ip.is_private or ip.is_link_local)
+    except Exception:
+        return True
+
+
+def _tls_probe_rtt(sock: socket.socket, server_name: str, timeout: float) -> int:
+    """Fallback application-layer TLS handshake RTT when TUN intercepts TCP SYN-ACK locally."""
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        sock.settimeout(timeout)
+        sni = server_name if server_name and not _is_ip_literal(server_name) else None
+        start = time.perf_counter()
+        with ctx.wrap_socket(sock, server_hostname=sni) as tls_sock:
+            elapsed = max(1, int((time.perf_counter() - start) * 1000))
+            return elapsed
+    except ssl.SSLError:
+        # Even a TLS alert / cert mismatch came from the real remote server — measure real round-trip!
+        elapsed = max(1, int((time.perf_counter() - start) * 1000))
+        return elapsed if elapsed > 3 else -1
+    except Exception:
+        return -1
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except Exception:
+        return False
+
+
+def test_tcp_ping(
+    host: str,
+    port: int,
+    timeout: float = 2.8,
+    samples: int = 2,
+    tun_active: bool = False,
+    phys_if_index: int | None = None,
+) -> int:
+    """Resolve DNS separately and measure accurate TCP connect RTT in ms (best of samples), or -1.
+
+    When Windows TUN mode is active, binds the probe socket to the physical NIC via IP_UNICAST_IF
+    so the TCP SYN bypasses HidiRayTun instead of getting a fake 1ms local SYN-ACK!
+    """
     if not host or not port:
         return -1
     try:
-        infos = socket.getaddrinfo(host, int(port), type=socket.SOCK_STREAM)
+        # Prefer IPv4 when TUN is active so IP_UNICAST_IF applies cleanly
+        fam_hint = socket.AF_INET if tun_active else 0
+        infos = socket.getaddrinfo(host, int(port), family=fam_hint, type=socket.SOCK_STREAM)
+        if not infos and fam_hint:
+            infos = socket.getaddrinfo(host, int(port), type=socket.SOCK_STREAM)
         if not infos:
             return -1
         family, socktype, proto, _, sockaddr = infos[0]
     except Exception:
         return -1
 
+    if_idx = phys_if_index if phys_if_index is not None else (_get_physical_if_index() if tun_active else 0)
+    target_ip = str(sockaddr[0]) if sockaddr else ""
+
     best_ms = -1
     for _ in range(max(1, samples)):
         sock = socket.socket(family, socktype, proto)
         sock.settimeout(timeout)
+        bound_phys = False
+        if tun_active and if_idx and family == socket.AF_INET:
+            try:
+                sock.setsockopt(socket.IPPROTO_IP, _IP_UNICAST_IF, socket.htonl(if_idx))
+                bound_phys = True
+            except OSError:
+                bound_phys = False
+
         start = time.perf_counter()
         try:
             sock.connect(sockaddr)
             elapsed = max(1, int((time.perf_counter() - start) * 1000))
+            # Guard against fake 1ms local TUN SYN-ACK if physical NIC bypass was unavailable
+            if tun_active and not bound_phys and elapsed <= 3 and _is_non_local_ip(target_ip):
+                tls_ms = _tls_probe_rtt(sock, host, timeout=min(timeout, 2.5))
+                if tls_ms > 0:
+                    elapsed = tls_ms
+                else:
+                    continue
             if best_ms == -1 or elapsed < best_ms:
                 best_ms = elapsed
         except Exception:
@@ -93,14 +221,24 @@ def batch_tcp_ping(
     timeout: float = 2.8,
     max_workers: int = 28,
     on_result: Callable[[int, int], None] | None = None,
+    tun_active: bool = False,
 ) -> dict[int, int]:
     """Run fast concurrent TCP ping across configs. Returns {config_id: ping_ms}."""
     results: dict[int, int] = {}
     if not configs:
         return results
+    phys_idx = _get_physical_if_index() if tun_active else 0
     with ThreadPoolExecutor(max_workers=min(max_workers, max(1, len(configs)))) as pool:
         futs = {
-            pool.submit(test_tcp_ping, str(c.get("address", "")), int(c.get("port") or 443), timeout): int(c["id"])
+            pool.submit(
+                test_tcp_ping,
+                str(c.get("address", "")),
+                int(c.get("port") or 443),
+                timeout,
+                2,
+                tun_active,
+                phys_idx,
+            ): int(c["id"])
             for c in configs
             if c.get("id") is not None
         }

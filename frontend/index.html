@@ -92,6 +92,10 @@
                   <span class="orb-choice" style="--sw1:#6ee7b7;--sw3:#10b981;--sw2:#0d9488;--swglow:rgba(16,185,129,0.55)"></span>
                   <span class="orb-label" data-i18n="themeDark">زمردی ۳D</span>
                 </button>
+                <button class="orb-slot" data-theme-pick="venom">
+                  <span class="orb-choice orb-venom" style="--sw1:#f8fafc;--sw3:#f43f5e;--sw2:#09060e;--swglow:rgba(244,63,94,0.68)"></span>
+                  <span class="orb-label" data-i18n="themeVenom">ونوم ۳D</span>
+                </button>
                 <button class="orb-slot" data-theme-pick="cyber">
                   <span class="orb-choice" style="--sw1:#67e8f9;--sw3:#a855f7;--sw2:#ec4899;--swglow:rgba(168,85,247,0.58)"></span>
                   <span class="orb-label" data-i18n="themeCyber">نئون سایبری</span>
@@ -168,6 +172,18 @@
           </button>
         </div>
       </header>
+
+      <!-- Global Top Update Notification Banner (shown automatically when a newer GitHub version is released) -->
+      <div id="updateBanner" class="update-banner hidden">
+        <div class="update-banner-text">
+          <span class="update-pulse-dot"></span>
+          <span id="updateBannerMsg">نسخه جدید HidiRay منتشر شد!</span>
+        </div>
+        <div class="update-banner-actions">
+          <button class="btn btn-primary btn-xs" id="btnBannerUpdateNow" data-i18n="updateBtn">دانلود و آپدیت</button>
+          <button class="icon-btn" id="btnBannerDismiss" title="Close">✕</button>
+        </div>
+      </div>
 
       <!-- Dynamic View Container -->
       <main class="content-scroll" id="viewContainer"></main>

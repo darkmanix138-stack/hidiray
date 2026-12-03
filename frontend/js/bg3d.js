@@ -88,6 +88,16 @@
         speed: 2.2 + Math.random() * 3.8,
         bright: Math.random() > 0.65,
       }));
+
+      // 6. 3D Living Symbiote Tendrils for 'venom'
+      this.venomTendrils = Array.from({ length: 14 }, (_, i) => ({
+        angle: (i / 14) * Math.PI * 2 + (Math.random() - 0.5) * 0.25,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.75 + Math.random() * 0.85,
+        reach: 0.34 + Math.random() * 0.28,
+        thickness: 5.5 + Math.random() * 7.5,
+        crimson: i % 3 === 0,
+      }));
     }
 
     mount(canvasEl) {
@@ -221,6 +231,7 @@
       ctx.clearRect(0, 0, this.w, this.h);
 
       switch (this.theme) {
+        case "venom":  this._sceneVenom(ctx);  break;
         case "cyber":  this._sceneCyber(ctx);  break;
         case "matrix": this._sceneMatrix(ctx); break;
         case "galaxy": this._sceneGalaxy(ctx); break;
@@ -788,6 +799,151 @@
             ctx.stroke();
           }
         }
+      }
+    }
+
+    /* 10. VENOM (Symbiote 3D): Writhing 3D Liquid Tendrils + Morphing Bio-Core + Iconic Glowing Eyes */
+    _sceneVenom(ctx) {
+      const cx = this.w * 0.44;
+      const cy = this.h * 0.50;
+      const minDim = Math.min(this.w, this.h);
+
+      // Pulsing dark crimson-violet organic abyss mist
+      const pulse = 0.85 + 0.15 * Math.sin(this.t * 1.8);
+      const mist = ctx.createRadialGradient(cx, cy, 12, cx, cy, minDim * 0.72);
+      mist.addColorStop(0, `rgba(225, 29, 72, ${(0.22 * pulse).toFixed(3)})`);
+      mist.addColorStop(0.38, `rgba(126, 34, 206, ${(0.14 * pulse).toFixed(3)})`);
+      mist.addColorStop(0.75, "rgba(15, 10, 22, 0.08)");
+      mist.addColorStop(1, "transparent");
+      ctx.fillStyle = mist;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      // Iconic subtle jagged white Venom Eyes emerging in background depth
+      ctx.save();
+      const blinkWave = Math.sin(this.t * 0.55);
+      const eyeOpen = blinkWave > -0.92 ? 1 : Math.max(0.18, (blinkWave + 1) / 0.08);
+      const eyeCx = cx - this.mx * 24;
+      const eyeCy = cy - minDim * 0.14 - this.my * 16;
+      const eyeScale = minDim * 0.0021;
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.translate(eyeCx + side * 66 * eyeScale * 1.1, eyeCy);
+        ctx.scale(side * eyeScale, eyeScale * eyeOpen);
+        ctx.beginPath();
+        // Jagged organic symbiote eye silhouette
+        ctx.moveTo(-22, 20);
+        ctx.bezierCurveTo(-18, -14, 18, -32, 54, -42);
+        ctx.bezierCurveTo(38, -8, 36, 16, 18, 28);
+        ctx.bezierCurveTo(4, 34, -12, 32, -22, 20);
+        ctx.closePath();
+        ctx.shadowColor = "rgba(255, 255, 255, 0.55)";
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = "rgba(248, 250, 252, 0.22)";
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = "rgba(244, 63, 94, 0.38)";
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // Morphing 3D Liquid Symbiote Bio-Core (spiking deforming geodesic sphere)
+      const baseR = minDim * 0.27;
+      const ay = this.t * 0.34 + this.mx * 0.55;
+      const ax = 0.35 + this.my * 0.4;
+      const cols = this.globeLonSteps;
+      const projected = this.globePts.map((pt) => {
+        const spike =
+          1 +
+          0.16 * Math.sin(pt.lat * 2.1 + this.t * 2.6) * Math.cos(pt.lon * 1.6 - this.t * 1.9) +
+          0.1 * Math.sin(pt.lon * 3.0 + this.t * 3.1);
+        const r = baseR * spike;
+        const [rx, ry, rz] = this._rot3D(pt.x * r, pt.y * r, pt.z * r, ax, ay);
+        const [px, py, sc] = this._proj(rx, ry, rz + 250, 620, cx, cy);
+        return { px, py, rz, sc, lat: pt.lat, lon: pt.lon, spike };
+      });
+      for (let i = 0; i < projected.length; i++) {
+        const a = projected[i];
+        const front = Math.max(0, (baseR - a.rz) / (baseR * 2));
+        const nextLon = projected[i - a.lon + ((a.lon + 1) % cols)];
+        if (nextLon) {
+          ctx.strokeStyle =
+            a.spike > 1.12
+              ? `rgba(248, 250, 252, ${(0.08 + front * 0.34).toFixed(3)})`
+              : `rgba(244, 63, 94, ${(0.05 + front * 0.28).toFixed(3)})`;
+          ctx.lineWidth = front > 0.55 ? 1.5 : 0.85;
+          ctx.beginPath();
+          ctx.moveTo(a.px, a.py);
+          ctx.lineTo(nextLon.px, nextLon.py);
+          ctx.stroke();
+        }
+        if (i + cols < projected.length) {
+          const nextLat = projected[i + cols];
+          ctx.strokeStyle = `rgba(168, 85, 247, ${(0.04 + front * 0.22).toFixed(3)})`;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(a.px, a.py);
+          ctx.lineTo(nextLat.px, nextLat.py);
+          ctx.stroke();
+        }
+      }
+
+      // 14 Writhing 3D Liquid Symbiote Tendrils reaching across the screen edges
+      const edgeR = Math.hypot(this.w, this.h) * 0.56;
+      for (const td of this.venomTendrils) {
+        const ang = td.angle + Math.sin(this.t * 0.45 + td.phase) * 0.12;
+        const startX = cx + Math.cos(ang) * edgeR;
+        const startY = cy + Math.sin(ang) * edgeR;
+        const targetX = cx + this.mx * 75 + Math.cos(ang + Math.sin(this.t * td.speed + td.phase) * 0.3) * (minDim * (0.52 - td.reach));
+        const targetY = cy + this.my * 55 + Math.sin(ang + Math.cos(this.t * td.speed + td.phase) * 0.3) * (minDim * (0.52 - td.reach));
+
+        const segs = 12;
+        const pts = [];
+        for (let s = 0; s <= segs; s++) {
+          const u = s / segs;
+          const wave = Math.sin(u * 5.2 - this.t * (2.2 * td.speed) + td.phase) * (28 * Math.sin(u * Math.PI));
+          const perpX = -Math.sin(ang);
+          const perpY = Math.cos(ang);
+          const bx = startX + (targetX - startX) * u + perpX * wave;
+          const by = startY + (targetY - startY) * u + perpY * wave;
+          pts.push([bx, by]);
+        }
+
+        // Glossy obsidian body
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+        ctx.strokeStyle = "rgba(8, 6, 12, 0.78)";
+        ctx.lineWidth = td.thickness;
+        ctx.stroke();
+
+        // Crimson or violet glowing bio-vein
+        ctx.beginPath();
+        pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+        ctx.strokeStyle = td.crimson ? "rgba(244, 63, 94, 0.42)" : "rgba(168, 85, 247, 0.34)";
+        ctx.lineWidth = Math.max(1.5, td.thickness * 0.34);
+        ctx.stroke();
+
+        // Sharp liquid-chrome white specular highlight along edge
+        ctx.beginPath();
+        pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p[0] - 1.5, p[1] - 1.5) : ctx.lineTo(p[0] - 1.5, p[1] - 1.5)));
+        ctx.strokeStyle = "rgba(248, 250, 252, 0.24)";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+
+      // Drifting 3D crimson & white symbiote spores
+      for (const s of this.particles.slice(0, 75)) {
+        s.z -= 1.2 * s.speed;
+        if (s.z < 40) s.z = 950;
+        const [px, py, sc] = this._proj(s.x - this.mx * 55, s.y - this.my * 40, s.z, 520, cx, cy);
+        const isWhite = s.hue > 0.62;
+        ctx.fillStyle = isWhite
+          ? `rgba(248, 250, 252, ${(sc * 0.65).toFixed(2)})`
+          : `rgba(244, 63, 94, ${(sc * 0.72).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1, s.r * sc * 1.45), 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   }

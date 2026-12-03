@@ -42,6 +42,30 @@
   --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
 }
 
+/* Theme 1.5: Venom 3D (Symbiote Obsidian Black + Crimson Red + Liquid White) */
+html[data-theme="venom"] {
+  --bg-app: #040307;
+  --bg-app-grad: radial-gradient(ellipse 75% 55% at 22% 8%, rgba(225, 29, 72, 0.16), transparent 60%), radial-gradient(ellipse 70% 55% at 82% 92%, rgba(147, 51, 234, 0.13), transparent 60%);
+  --bg-sidebar: #08060d;
+  --bg-surface: #0e0b14;
+  --bg-surface-2: #161120;
+  --bg-hover: rgba(244, 63, 94, 0.12);
+  --bg-active: rgba(244, 63, 94, 0.18);
+  --bg-input: #07050c;
+  --border: rgba(244, 63, 94, 0.22);
+  --border-strong: rgba(248, 250, 252, 0.32);
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #7c758f;
+  --accent: #f43f5e;
+  --accent-2: #9333ea;
+  --accent-deep: #be123c;
+  --accent-soft: rgba(244, 63, 94, 0.2);
+  --accent-glow: rgba(244, 63, 94, 0.56);
+  --indigo: #a855f7;
+  --indigo-soft: rgba(168, 85, 247, 0.2);
+}
+
 /* Theme 2: Midnight Neon (Cyberpunk Violet & Electric Cyan) */
 html[data-theme="cyber"] {
   --bg-app: #090617;
@@ -683,6 +707,7 @@ html[data-theme="light"] .core-chip { color: #4f46e5; }
 .proto-shadowsocks { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
 .proto-hysteria2 { background: rgba(6, 182, 212, 0.18); color: #22d3ee; }
 .proto-tuic { background: rgba(168, 85, 247, 0.18); color: #c084fc; }
+.proto-anytls { background: rgba(244, 63, 94, 0.18); color: #fda4af; }
 .proto-wireguard { background: rgba(236, 72, 153, 0.18); color: #f472b6; }
 .proto-socks { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
 
@@ -857,10 +882,59 @@ html[data-theme="light"] .proto-socks { color: #475569; }
 .power-btn.connected {
   border-color: var(--accent);
   background: radial-gradient(circle at 35% 30%, var(--accent), var(--accent-deep));
-  box-shadow: 0 0 0 11px var(--accent-soft), 0 0 46px var(--accent-glow);
+  box-shadow: 0 0 0 8px var(--accent-soft), 0 0 42px var(--accent-glow);
+  isolation: isolate;
+  animation: connectedBreathe 3.2s ease-in-out infinite;
+}
+.power-btn.connected::before {
+  content: "";
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    var(--accent) 55deg,
+    var(--accent-2) 125deg,
+    transparent 190deg,
+    var(--indigo) 265deg,
+    var(--accent) 325deg,
+    transparent 360deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+  filter: drop-shadow(0 0 12px var(--accent-glow));
+  animation: spinAura 2.8s linear infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+.power-btn.connected::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent);
+  box-shadow: 0 0 22px var(--accent-glow);
+  animation: auraPulse 2.3s cubic-bezier(0.22, 0.8, 0.36, 1) infinite;
+  pointer-events: none;
+  z-index: -2;
 }
 .power-btn.connected svg,
 .power-btn.connected .power-label { color: #fff; }
+
+@keyframes spinAura {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes auraPulse {
+  0% { transform: scale(1); opacity: 0.78; }
+  75% { transform: scale(1.26); opacity: 0; }
+  100% { transform: scale(1.28); opacity: 0; }
+}
+@keyframes connectedBreathe {
+  0%, 100% { box-shadow: 0 0 0 8px var(--accent-soft), 0 0 38px var(--accent-glow); }
+  50% { box-shadow: 0 0 0 12px var(--accent-soft), 0 0 58px var(--accent-glow); }
+}
 
 .power-btn.connecting {
   border-color: var(--amber);
@@ -1649,9 +1723,9 @@ html[data-theme="light"] .manual-badge { color: #b45309; }
   position: absolute;
   bottom: 48px;
   inset-inline-start: 0;
-  width: 288px;
-  padding: 14px 12px 15px;
-  border-radius: 26px;
+  width: 382px;
+  padding: 13px 10px 14px;
+  border-radius: 24px;
   background: color-mix(in srgb, var(--bg-surface) 97%, #070b14);
   backdrop-filter: blur(22px);
   border: 1.5px solid var(--border-strong);
@@ -1665,23 +1739,23 @@ html[data-theme="light"] .manual-badge { color: #b45309; }
   font-weight: 700;
   color: var(--text-primary);
   text-align: center;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 .orb-popover-ring {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px 6px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px 4px;
   justify-items: center;
 }
 .orb-slot {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   border: none;
   background: transparent;
   cursor: pointer;
-  padding: 4px 2px;
+  padding: 3px 2px;
   color: var(--text-secondary);
   transition: color 0.15s ease;
   width: 100%;
@@ -1689,18 +1763,18 @@ html[data-theme="light"] .manual-badge { color: #b45309; }
 .orb-slot:hover { color: var(--text-primary); }
 .orb-slot.active { color: var(--accent); font-weight: 700; }
 .orb-label {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   line-height: 1.25;
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 86px;
+  max-width: 68px;
 }
 .orb-choice {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   border: 2.5px solid rgba(255, 255, 255, 0.55);
   background: radial-gradient(circle at 28% 24%, var(--sw1) 0%, var(--sw3) 50%, var(--sw2) 100%);
@@ -1727,6 +1801,11 @@ html[data-theme="light"] .manual-badge { color: #b45309; }
   background: radial-gradient(circle at 50% 50%, #05080f 45%, #0e7490 82%, #34d399 100%) !important;
   border-color: #34d399 !important;
   box-shadow: 0 0 14px rgba(52, 211, 153, 0.65), inset 0 0 10px rgba(56, 189, 248, 0.55) !important;
+}
+.orb-venom {
+  background: radial-gradient(circle at 30% 26%, #f8fafc 0%, #f43f5e 34%, #581c87 64%, #050308 100%) !important;
+  border-color: #f43f5e !important;
+  box-shadow: 0 0 16px rgba(244, 63, 94, 0.7), inset 0 2px 7px rgba(248, 250, 252, 0.65) !important;
 }
 .orb-light {
   border-color: rgba(15, 23, 42, 0.28) !important;
@@ -1757,8 +1836,8 @@ html[data-theme="light"] .manual-badge { color: #b45309; }
 /* Settings Circular Theme Orb Grid (Bright Luminous Circles) */
 .theme-orb-settings {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 14px 10px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px 8px;
   margin-top: 8px;
   justify-items: center;
 }
@@ -2034,6 +2113,88 @@ html[data-theme="light"] .manual-badge { color: #b45309; }
 .about-desc {
   font-size: 12px;
   color: var(--text-muted);
+}
+
+/* Global Top Update Notification Banner */
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 24%, var(--bg-surface)), color-mix(in srgb, var(--indigo) 22%, var(--bg-surface)));
+  border-bottom: 1px solid var(--accent);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  flex-wrap: wrap;
+}
+.update-banner.hidden { display: none; }
+.update-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.update-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  animation: pulseDot 1.3s infinite;
+  flex-shrink: 0;
+}
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Custom Config Groups Tabs & Icon Picker */
+.group-tab-add {
+  border-style: dashed;
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
+}
+.group-tab-add:hover {
+  background: var(--accent-soft);
+}
+.group-active-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-surface-2) 88%, transparent);
+  border: 1px solid var(--border);
+}
+.icon-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 4px;
+}
+.icon-pick-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border);
+  background: var(--bg-input);
+  cursor: pointer;
+  font-size: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.14s;
+}
+.icon-pick-btn:hover { border-color: var(--border-strong); transform: scale(1.06); }
+.icon-pick-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 10px var(--accent-soft);
 }
 
 /* Hero Center Row: Connect Button + External IP Side-by-Side */

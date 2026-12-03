@@ -55,6 +55,7 @@ from backend.tester import (
     test_active_delay,
     test_tcp_ping,
 )
+from backend.updater import check_for_updates
 
 
 class HidiRayApp:
@@ -77,11 +78,22 @@ class HidiRayApp:
             "ping_ms": 0, "jitter_ms": 0, "down_mbps": 0.0, "up_mbps": 0.0,
             "via_proxy": False, "error": "",
         }
+        self.update_info: dict[str, Any] = {
+            "checked": False,
+            "current_version": __version__,
+            "latest_version": __version__,
+            "has_update": False,
+            "release_url": f"{__github__}/releases/latest",
+            "download_url": f"{__github__}/releases/latest",
+            "notes": "",
+            "error": "",
+        }
         self.core.add_listener(self._on_core_event)
 
-        # Start periodic subscription auto-updater thread
+        # Start periodic subscription auto-updater thread + one-shot startup update check
         self._stop_bg = threading.Event()
         threading.Thread(target=self._sub_auto_update_loop, daemon=True).start()
+        threading.Thread(target=self._startup_update_check, daemon=True).start()
 
     def set_tray_refresh_callback(self, cb) -> None:
         self._tray_refresh_cb = cb
@@ -142,6 +154,24 @@ class HidiRayApp:
     # High-Level Actions
     # ------------------------------------------------------------------
 
+    def _startup_update_check(self) -> None:
+        if self._stop_bg.wait(3.5):
+            return
+        try:
+            self.run_update_check()
+        except Exception:
+            pass
+
+    def run_update_check(self) -> dict[str, Any]:
+        proxy_port = self.core.active_http_port if self.core.status == "connected" else None
+        info = check_for_updates(proxy_http_port=proxy_port)
+        self.update_info = info
+        self.broadcast("update", info)
+        return info
+
+    def _is_tun_connected(self) -> bool:
+        return self.core.status == "connected" and self.core.active_proxy_mode == "tun"
+
     def get_bootstrap(self) -> dict[str, Any]:
         settings = self.db.get_settings()
         settings["start_with_windows"] = get_start_with_windows()
@@ -149,9 +179,11 @@ class HidiRayApp:
             "version": __version__,
             "author": __author__,
             "github": __github__,
+            "update": self.update_info,
             "state": self.core.get_state(),
             "settings": settings,
             "subscriptions": self.db.list_subscriptions(),
+            "groups": self.db.list_groups(),
             "configs": self.db.list_configs(),
             "routing_rules": self.db.list_routing_rules(),
             "cores": self.downloader.get_status(settings),
@@ -316,13 +348,14 @@ class HidiRayApp:
         sub_id: int | None = None,
         auto_detect_sub: bool = True,
         is_manual: bool | None = None,
+        group_id: int | None = None,
     ) -> dict[str, Any]:
         cleaned = (text or "").strip()
         if not cleaned:
             raise ValueError("EMPTY_INPUT")
-        # When explicitly adding into an existing subscription, treat as manual config(s) inside that sub
-        effective_auto_sub = auto_detect_sub and (sub_id is None)
-        manual_flag = True if (is_manual is None and sub_id is not None) else is_manual
+        # When explicitly adding into an existing subscription or custom group, treat as manual config(s)
+        effective_auto_sub = auto_detect_sub and (sub_id is None) and (group_id is None)
+        manual_flag = True if (is_manual is None and (sub_id is not None or group_id is not None)) else is_manual
 
         # 1. Direct or wrapped subscription URL
         if effective_auto_sub and is_subscription_url(cleaned):
@@ -330,7 +363,12 @@ class HidiRayApp:
         # 2. Try parsing proxy configs directly (URIs, Base64, Clash YAML, JSON, or Telegram post with URIs)
         parsed = parse_content(cleaned)
         if parsed:
-            added = self.db.add_configs(parsed, sub_id=sub_id, is_manual=manual_flag if manual_flag is not None else True)
+            added = self.db.add_configs(
+                parsed,
+                sub_id=sub_id,
+                is_manual=manual_flag if manual_flag is not None else True,
+                group_id=group_id if sub_id is None else None,
+            )
             real_added = [c for c in added if not is_info_placeholder_node(c)] or added
             if real_added and sub_id is None:
                 self.db.update_settings({
@@ -338,11 +376,11 @@ class HidiRayApp:
                     "selected_sub_id": None,
                     "auto_select_mode": False,
                 })
-            self.core.log("INFO", f"Imported {len(added)} config(s)" + (f" into subscription #{sub_id}." if sub_id else "."))
-            self.broadcast("refresh", {"scope": "all" if sub_id else "configs"})
+            self.core.log("INFO", f"Imported {len(added)} config(s)" + (f" into subscription #{sub_id}." if sub_id else f" into group #{group_id}." if group_id else "."))
+            self.broadcast("refresh", {"scope": "all" if (sub_id or group_id) else "configs"})
             if added:
                 self.start_geo_resolve([int(c["id"]) for c in added])
-            return {"type": "configs", "count": len(added), "configs": added, "sub_id": sub_id}
+            return {"type": "configs", "count": len(added), "configs": added, "sub_id": sub_id, "group_id": group_id}
         # 3. Fallback: embedded HTTP(S) subscription URL inside copied Telegram message
         if effective_auto_sub:
             extracted_url = unwrap_subscription_url(cleaned)
@@ -355,6 +393,7 @@ class HidiRayApp:
         targets = [c for c in all_cfgs if (not ids or c["id"] in ids)]
         total = len(targets)
         counter = {"done": 0, "passed": 0}
+        tun_on = self._is_tun_connected()
 
         def _worker() -> None:
             def _on_res(cid: int, ms: int) -> None:
@@ -367,7 +406,7 @@ class HidiRayApp:
                     "done": counter["done"], "total": total, "passed": counter["passed"],
                 })
 
-            batch_tcp_ping(targets, timeout=2.8, on_result=_on_res)
+            batch_tcp_ping(targets, timeout=2.8, on_result=_on_res, tun_active=tun_on)
             self.broadcast("ping_done", {"kind": "tcp", "count": total, "passed": counter["passed"]})
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -410,7 +449,10 @@ class HidiRayApp:
 
         def _worker() -> None:
             def _on_geo(cid: int, cc: str, rip: str) -> None:
-                self.db.update_geo(cid, cc, rip)
+                try:
+                    self.db.update_geo(cid, cc, rip)
+                except Exception:
+                    return
                 self.broadcast("geo", {"id": cid, "country_code": cc, "resolved_ip": rip})
 
             batch_resolve_geo(targets, http_port=proxy_port, on_result=_on_geo)
@@ -461,7 +503,7 @@ class HidiRayApp:
                 "done": counter["done"], "total": total, "passed": counter["passed"],
             })
 
-        scores = batch_tcp_ping(targets, timeout=2.5, on_result=_on_tcp)
+        scores = batch_tcp_ping(targets, timeout=2.5, on_result=_on_tcp, tun_active=self._is_tun_connected())
         valid = [(cid, ms) for cid, ms in scores.items() if ms > 0]
         self.broadcast("ping_done", {"kind": "tcp", "count": total, "passed": len(valid)})
         if not valid:
@@ -591,9 +633,17 @@ def _make_handler(app: HidiRayApp):
                 if path == "/api/subscriptions":
                     self._send_json(app.db.list_subscriptions())
                     return
+                if path == "/api/groups":
+                    self._send_json(app.db.list_groups())
+                    return
+                if path == "/api/update/check":
+                    self._send_json(app.update_info if app.update_info.get("checked") else app.run_update_check())
+                    return
                 if path == "/api/configs":
                     qs = parse_qs(parsed.query)
-                    if "only_single" in qs:
+                    if "group_id" in qs:
+                        self._send_json(app.db.list_configs(group_id=int(qs["group_id"][0])))
+                    elif "only_single" in qs:
                         self._send_json(app.db.list_configs(only_single=True))
                     elif "sub_id" in qs:
                         self._send_json(app.db.list_configs(sub_id=int(qs["sub_id"][0])))
@@ -704,22 +754,42 @@ def _make_handler(app: HidiRayApp):
                     self._send_json(app.refresh_subscription(int(m.group(1))))
                     return
 
+                if path == "/api/update/check":
+                    self._send_json(app.run_update_check())
+                    return
+
+                if path == "/api/groups":
+                    grp = app.db.create_group(str(body.get("name") or ""), str(body.get("icon") or "📁"))
+                    app.broadcast("refresh", {"scope": "all"})
+                    self._send_json(grp, 201)
+                    return
+
                 if path == "/api/configs":
                     target_sub = body.get("sub_id")
                     target_sub = int(target_sub) if target_sub not in (None, "", 0, "0") else None
-                    created = app.db.add_configs([body], sub_id=target_sub, is_manual=bool(body.get("is_manual", True)))
-                    app.broadcast("refresh", {"scope": "all" if target_sub else "configs"})
+                    target_grp = body.get("group_id")
+                    target_grp = int(target_grp) if (target_sub is None and target_grp not in (None, "", 0, "0")) else None
+                    created = app.db.add_configs(
+                        [body],
+                        sub_id=target_sub,
+                        is_manual=bool(body.get("is_manual", True)),
+                        group_id=target_grp,
+                    )
+                    app.broadcast("refresh", {"scope": "all" if (target_sub or target_grp) else "configs"})
                     self._send_json(created[0] if created else {}, 201)
                     return
 
                 if path == "/api/configs/import":
                     target_sub = body.get("sub_id")
                     target_sub = int(target_sub) if target_sub not in (None, "", 0, "0") else None
+                    target_grp = body.get("group_id")
+                    target_grp = int(target_grp) if (target_sub is None and target_grp not in (None, "", 0, "0")) else None
                     res = app.smart_import(
                         str(body.get("text") or ""),
                         sub_id=target_sub,
-                        auto_detect_sub=bool(body.get("auto_detect_sub", target_sub is None)),
-                        is_manual=True if target_sub is not None else None,
+                        auto_detect_sub=bool(body.get("auto_detect_sub", target_sub is None and target_grp is None)),
+                        is_manual=True if (target_sub is not None or target_grp is not None) else None,
+                        group_id=target_grp,
                     )
                     self._send_json(res, 201)
                     return
@@ -728,11 +798,14 @@ def _make_handler(app: HidiRayApp):
                     clip = get_clipboard_text()
                     target_sub = body.get("sub_id")
                     target_sub = int(target_sub) if target_sub not in (None, "", 0, "0") else None
+                    target_grp = body.get("group_id")
+                    target_grp = int(target_grp) if (target_sub is None and target_grp not in (None, "", 0, "0")) else None
                     res = app.smart_import(
                         clip,
                         sub_id=target_sub,
-                        auto_detect_sub=bool(body.get("auto_detect_sub", target_sub is None)),
-                        is_manual=True if target_sub is not None else None,
+                        auto_detect_sub=bool(body.get("auto_detect_sub", target_sub is None and target_grp is None)),
+                        is_manual=True if (target_sub is not None or target_grp is not None) else None,
+                        group_id=target_grp,
                     )
                     self._send_json(res, 201)
                     return
@@ -748,6 +821,7 @@ def _make_handler(app: HidiRayApp):
                     deleted = app.db.deduplicate_configs(
                         sub_id=body.get("sub_id"),
                         only_single=bool(body.get("only_single", False)),
+                        group_id=body.get("group_id"),
                     )
                     app.broadcast("refresh", {"scope": "configs"})
                     self._send_json({"deleted": deleted})
@@ -757,6 +831,7 @@ def _make_handler(app: HidiRayApp):
                     deleted = app.db.remove_dead_configs(
                         sub_id=body.get("sub_id"),
                         only_single=bool(body.get("only_single", False)),
+                        group_id=body.get("group_id"),
                     )
                     app.broadcast("refresh", {"scope": "configs"})
                     self._send_json({"deleted": deleted})
@@ -853,7 +928,19 @@ def _make_handler(app: HidiRayApp):
                     if not target_cfg:
                         self._send_json({"delay": -1, "error": "No server selected"})
                         return
-                    ms = test_tcp_ping(str(target_cfg.get("address", "")), int(target_cfg.get("port") or 443), timeout=2.8)
+                    tun_on = app._is_tun_connected()
+                    ms = test_tcp_ping(
+                        str(target_cfg.get("address", "")),
+                        int(target_cfg.get("port") or 443),
+                        timeout=2.8,
+                        tun_active=tun_on,
+                    )
+                    # If TUN mode active and TCP bypass couldn't measure >2ms, measure real end-to-end delay through active proxy!
+                    if tun_on and (ms <= 2) and app.core.status == "connected":
+                        test_url = str(app.db.get_settings().get("test_url") or "https://www.gstatic.com/generate_204")
+                        real_ms = test_active_delay(app.core.active_http_port, test_url=test_url, timeout=5.0)
+                        if real_ms > 0:
+                            ms = real_ms
                     if target_cfg.get("id"):
                         app.db.update_ping(int(target_cfg["id"]), tcp_ping=ms)
                     self._send_json({"delay": ms, "kind": "tcp", "id": target_cfg.get("id")})
@@ -990,6 +1077,13 @@ def _make_handler(app: HidiRayApp):
                     self._send_json(updated or {}, 200 if updated else 404)
                     return
 
+                m = re.match(r"^/api/groups/(\d+)$", path)
+                if m:
+                    updated = app.db.update_group(int(m.group(1)), body)
+                    app.broadcast("refresh", {"scope": "all"})
+                    self._send_json(updated or {}, 200 if updated else 404)
+                    return
+
                 m = re.match(r"^/api/configs/(\d+)$", path)
                 if m:
                     updated = app.db.update_config(int(m.group(1)), body)
@@ -1028,6 +1122,13 @@ def _make_handler(app: HidiRayApp):
                 m = re.match(r"^/api/subscriptions/(\d+)$", path)
                 if m:
                     ok = app.db.delete_subscription(int(m.group(1)))
+                    app.broadcast("refresh", {"scope": "all"})
+                    self._send_json({"deleted": ok})
+                    return
+
+                m = re.match(r"^/api/groups/(\d+)$", path)
+                if m:
+                    ok = app.db.delete_group(int(m.group(1)))
                     app.broadcast("refresh", {"scope": "all"})
                     self._send_json({"deleted": ok})
                     return

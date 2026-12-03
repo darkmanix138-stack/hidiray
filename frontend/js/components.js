@@ -123,11 +123,74 @@ document.addEventListener("click", (e) => {
    ========================================================================== */
 
 window.Modals = {
+  openGroupEditor(group, onDone) {
+    const isEdit = Boolean(group && group.id);
+    const icons = ["📁", "🎮", "⚡", "🌍", "🔒", "⭐", "🚀", "💎", "🕷️", "🔥"];
+    const curIcon = (group && group.icon) || "📁";
+    window.Modal.open(`
+      <div class="modal-header">
+        <div class="modal-title">${isEdit ? window.t("editGroupTitle") : window.t("newGroupTitle")}</div>
+        <button class="icon-btn" onclick="Modal.close()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label class="form-label">${window.t("groupNameLabel")} *</label>
+          <input id="grpEdName" class="input" value="${window.FMT.esc((group && group.name) || "")}" placeholder="${window.FMT.esc(window.t("groupNamePlaceholder"))}" />
+        </div>
+        <div class="form-field">
+          <label class="form-label">${window.t("groupIconLabel")}</label>
+          <div class="icon-picker-row" id="grpIconPicker">
+            ${icons
+              .map((ic) => `<button type="button" class="icon-pick-btn ${ic === curIcon ? "active" : ""}" data-gic="${ic}">${ic}</button>`)
+              .join("")}
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="Modal.close()">${window.t("cancel")}</button>
+        <button class="btn btn-primary" id="btnSaveGrp">${window.t("save")}</button>
+      </div>
+    `);
+    let chosenIcon = curIcon;
+    document.querySelectorAll("#grpIconPicker .icon-pick-btn").forEach((b) => {
+      b.onclick = () => {
+        chosenIcon = b.dataset.gic;
+        document.querySelectorAll("#grpIconPicker .icon-pick-btn").forEach((x) => x.classList.toggle("active", x === b));
+      };
+    });
+    const nameInp = document.getElementById("grpEdName");
+    if (nameInp) nameInp.focus();
+    const doSave = async () => {
+      const name = (nameInp.value || "").trim();
+      if (!name) return window.toast(window.t("errEmptyInput"), "warn");
+      try {
+        let res;
+        if (isEdit) {
+          res = await window.API.put(`/api/groups/${group.id}`, { name, icon: chosenIcon });
+        } else {
+          res = await window.API.post("/api/groups", { name, icon: chosenIcon });
+        }
+        window.Modal.close();
+        window.toast(window.t("settingsSaved"));
+        if (onDone) await onDone(res);
+      } catch (e) {
+        window.toast(window.FMT.translateError(e.message), "error");
+      }
+    };
+    document.getElementById("btnSaveGrp").onclick = doSave;
+    nameInp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); doSave(); } };
+  },
+
   openSmartImport(onDone, opts = {}) {
     const targetSubId = opts && opts.subId ? Number(opts.subId) : null;
     const targetSubName = (opts && opts.subName) || "";
+    const targetGroupId = !targetSubId && opts && opts.groupId ? Number(opts.groupId) : null;
+    const targetGroupName = (opts && opts.groupName) || "";
+    const scoped = Boolean(targetSubId || targetGroupId);
     const title = targetSubId
       ? `${window.t("subAddConfigTitle")}: ${window.FMT.esc(targetSubName)}`
+      : targetGroupId
+      ? `${window.t("addConfigToGroup")}: ${window.FMT.esc(targetGroupName)}`
       : window.t("importModalTitle");
     const hint = targetSubId ? window.t("subAddConfigHint") : window.t("importModalHint");
 
@@ -138,9 +201,9 @@ window.Modals = {
       </div>
       <div class="modal-body">
         <div style="font-size:13px;color:var(--text-secondary)">${hint}</div>
-        <textarea id="smartImportText" class="textarea mono" rows="6" placeholder="${targetSubId ? "vless://uuid@host:443?security=reality...\nvmess://...\ntrojan://..." : "https://example.com/sub/...\nvless://uuid@host:443?security=reality..."}"></textarea>
+        <textarea id="smartImportText" class="textarea mono" rows="6" placeholder="${scoped ? "vless://uuid@host:443?security=reality...\nvmess://...\ntrojan://...\nanytls://..." : "https://example.com/sub/...\nhapp://add/...\nv2box://...\nssconf://...\nvless://uuid@host:443?security=reality..."}"></textarea>
         <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
-          ${targetSubId ? `
+          ${scoped ? `
             <button class="btn btn-secondary btn-sm" id="btnSwitchManualForm">${window.ICONS.edit} ${window.t("subManualFormBtn")}</button>
           ` : `
             <label class="form-label" style="display:flex;align-items:center;gap:8px;cursor:pointer">
@@ -163,7 +226,7 @@ window.Modals = {
 
     const btnForm = document.getElementById("btnSwitchManualForm");
     if (btnForm) {
-      btnForm.onclick = () => window.Modals.openConfigEditor(null, onDone, "form", targetSubId);
+      btnForm.onclick = () => window.Modals.openConfigEditor(null, onDone, "form", targetSubId, targetGroupId);
     }
 
     document.getElementById("btnPasteSmart").onclick = async () => {
@@ -186,7 +249,7 @@ window.Modals = {
       const btn = document.getElementById("btnRunSmartImport");
       const text = document.getElementById("smartImportText").value.trim();
       const autoSubEl = document.getElementById("smartAutoSub");
-      const autoSub = targetSubId ? false : (autoSubEl ? autoSubEl.checked : true);
+      const autoSub = scoped ? false : (autoSubEl ? autoSubEl.checked : true);
       if (!text) return window.toast(window.t("errEmptyInput"), "warn");
       const origTxt = btn.textContent;
       btn.disabled = true;
@@ -194,6 +257,7 @@ window.Modals = {
       try {
         const payload = { text, auto_detect_sub: autoSub };
         if (targetSubId) payload.sub_id = targetSubId;
+        if (targetGroupId) payload.group_id = targetGroupId;
         const res = await window.API.post("/api/configs/import", payload);
         window.Modal.close();
         if (res.type === "subscription") {
@@ -303,7 +367,7 @@ window.Modals = {
     };
   },
 
-  openConfigEditor(cfg, onDone, defaultTab = "form", targetSubId = null) {
+  openConfigEditor(cfg, onDone, defaultTab = "form", targetSubId = null, targetGroupId = null) {
     const isEdit = Boolean(cfg && cfg.id);
     const c = cfg || {
       name: "",
@@ -353,7 +417,7 @@ window.Modals = {
             <div class="form-field">
               <label class="form-label">${window.t("fieldProto")}</label>
               <select id="cfProto" class="select ltr">
-                ${["vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "wireguard", "socks"]
+                ${["vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "wireguard", "socks"]
                   .map((p) => `<option value="${p}" ${c.protocol === p ? "selected" : ""}>${p.toUpperCase()}</option>`)
                   .join("")}
               </select>
@@ -482,12 +546,12 @@ window.Modals = {
       const sec = document.getElementById("cfSec").value;
       const show = (sel, cond) => document.querySelectorAll(sel).forEach((el) => (el.style.display = cond ? "flex" : "none"));
       show(".f-uuid", ["vless", "vmess", "tuic", "socks"].includes(p));
-      show(".f-pass", ["trojan", "shadowsocks", "hysteria2", "tuic", "wireguard", "socks"].includes(p));
+      show(".f-pass", ["trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "wireguard", "socks"].includes(p));
       show(".f-method", p === "shadowsocks");
       show(".f-enc", ["vless", "vmess"].includes(p));
       show(".f-flow", p === "vless");
       show(".f-stream", ["vless", "vmess", "trojan"].includes(p));
-      show(".f-tls", ["vless", "vmess", "trojan", "hysteria2", "tuic"].includes(p));
+      show(".f-tls", ["vless", "vmess", "trojan", "hysteria2", "tuic", "anytls"].includes(p));
       show(".f-reality", ["vless", "trojan"].includes(p) && sec === "reality");
       show(".f-hy2", p === "hysteria2");
       show(".f-wg", p === "wireguard");
@@ -566,6 +630,7 @@ window.Modals = {
           await window.API.put(`/api/configs/${c.id}`, payload);
         } else {
           payload.sub_id = targetSubId ? Number(targetSubId) : null;
+          payload.group_id = (!targetSubId && targetGroupId) ? Number(targetGroupId) : null;
           payload.is_manual = true;
           await window.API.post("/api/configs", payload);
         }

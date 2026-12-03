@@ -183,8 +183,19 @@ class CoreManager:
             if not exe_path:
                 raise RuntimeError(f"CORE_NOT_INSTALLED:{core}")
 
+            def _pick_free_port(preferred: int) -> int:
+                for cand in (preferred, 0):
+                    try:
+                        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                            s.bind(("127.0.0.1", cand))
+                            return int(s.getsockname()[1])
+                    except OSError:
+                        continue
+                return preferred
+
             def _spawn_core(disable_geo: bool = False):
                 if core == "xray":
+                    self.active_api_port = _pick_free_port(10085)
                     doc = build_xray_config(
                         config,
                         settings,
@@ -198,6 +209,7 @@ class CoreManager:
                     cpath = RUNTIME_DIR / "active_xray.json"
                     command = [str(exe_path), "run", "-c", str(cpath)]
                 else:
+                    self.active_clash_port = _pick_free_port(9090)
                     doc = build_singbox_config(
                         config,
                         settings,

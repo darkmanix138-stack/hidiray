@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 from backend.paths import ASSETS_DIR, CORES_DIR
 
-SINGBOX_ONLY_PROTOCOLS = {"hysteria2", "tuic"}
+SINGBOX_ONLY_PROTOCOLS = {"hysteria2", "tuic", "anytls"}
 XRAY_PREFERRED_PROTOCOLS = {"vless", "vmess", "trojan", "shadowsocks", "socks"}
 
 
@@ -860,6 +860,11 @@ def build_singbox_outbound(
         ob["udp_relay_mode"] = extra.get("udp_relay_mode", "native")
         if extra.get("zero_rtt"):
             ob["zero_rtt_handshake"] = True
+    elif proto == "anytls":
+        if not cfg.get("password"):
+            raise ValueError("AnyTLS missing password")
+        ob["type"] = "anytls"
+        ob["password"] = cfg.get("password", "")
     elif proto == "socks":
         ob["type"] = "socks"
         ob["version"] = "5"
@@ -872,7 +877,7 @@ def build_singbox_outbound(
 
     # TLS / Reality
     security = str(cfg.get("security") or "none").lower()
-    if security in ("tls", "reality") or proto in ("hysteria2", "tuic"):
+    if security in ("tls", "reality") or proto in ("hysteria2", "tuic", "anytls"):
         tls_obj: dict[str, Any] = {
             "enabled": True,
             "server_name": cfg.get("sni") or cfg.get("host") or address,

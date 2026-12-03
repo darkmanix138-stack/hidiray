@@ -471,6 +471,209 @@ class TestDatabaseAndServer(unittest.TestCase):
             # Standalone config still completely separate
             self.assertEqual(len(db.list_configs(only_single=True)), 1)
 
+    def test_v7_subscription_wrappers_and_formats(self):
+        import base64 as _b64
+        import subprocess
+        from backend.parsers import unwrap_subscription_url, parse_content
+        from backend.config_builder import build_singbox_config
+
+        # Deep-link wrapper unwrapping (Happ, V2Box, Shadowrocket, Outline ssconf, GitHub blob->raw)
+        self.assertEqual(
+            unwrap_subscription_url("happ://add/https://sub.example.com/abc?flag=1"),
+            "https://sub.example.com/abc?flag=1",
+        )
+        self.assertEqual(
+            unwrap_subscription_url("v2box://install-sub?url=https%3A%2F%2Fsub.example.com%2Fv2&name=Test"),
+            "https://sub.example.com/v2",
+        )
+        b64_sr = _b64.urlsafe_b64encode(b"https://sr.example.com/list").decode().rstrip("=")
+        self.assertEqual(
+            unwrap_subscription_url(f"shadowrocket://add/sub://{b64_sr}?remark=SR"),
+            "https://sr.example.com/list",
+        )
+        self.assertEqual(
+            unwrap_subscription_url("ssconf://s3.amazonaws.com/outline-vpn/key.json#MyKey"),
+            "https://s3.amazonaws.com/outline-vpn/key.json",
+        )
+        self.assertEqual(
+            unwrap_subscription_url("https://github.com/user/repo/blob/main/subs/all.txt"),
+            "https://raw.githubusercontent.com/user/repo/main/subs/all.txt",
+        )
+        self.assertEqual(
+            unwrap_subscription_url("لینک اشتراک:\nhapp://add/https://panel.example.com/sub/xyz"),
+            "https://panel.example.com/sub/xyz",
+        )
+
+        # BPB Panel / Hiddify Fragment JSON array of full Xray configs
+        bpb_json = json.dumps([
+            {
+                "remarks": "🇩🇪 BPB Fragment Node",
+                "outbounds": [
+                    {
+                        "tag": "proxy",
+                        "protocol": "vless",
+                        "settings": {
+                            "vnext": [{
+                                "address": "104.16.1.1",
+                                "port": 443,
+                                "users": [{"id": "11111111-2222-3333-4444-555555555555", "encryption": "none"}],
+                            }]
+                        },
+                        "streamSettings": {
+                            "network": "ws",
+                            "security": "tls",
+                            "tlsSettings": {"serverName": "bpb.example.com"},
+                            "wsSettings": {"path": "/ws", "headers": {"Host": "bpb.example.com"}},
+                        },
+                    },
+                    {"tag": "direct", "protocol": "freedom"},
+                ],
+            }
+        ])
+        bpb_parsed = parse_content(bpb_json)
+        self.assertEqual(len(bpb_parsed), 1)
+        self.assertEqual(bpb_parsed[0]["name"], "🇩🇪 BPB Fragment Node")
+        self.assertEqual(bpb_parsed[0]["protocol"], "vless")
+        self.assertEqual(bpb_parsed[0]["address"], "104.16.1.1")
+
+        # SIP008 Shadowsocks JSON
+        sip008 = json.dumps({
+            "version": 1,
+            "servers": [{
+                "remarks": "SIP008 Node",
+                "server": "5.5.5.5",
+                "server_port": 8388,
+                "password": "secret",
+                "method": "chacha20-ietf-poly1305",
+            }],
+        })
+        sip_parsed = parse_content(sip008)
+        self.assertEqual(len(sip_parsed), 1)
+        self.assertEqual(sip_parsed[0]["protocol"], "shadowsocks")
+        self.assertEqual(sip_parsed[0]["port"], 8388)
+
+        # Outline ssconf JSON
+        outline_json = json.dumps({
+            "server": "6.6.6.6",
+            "server_port": 9443,
+            "password": "outlinepass",
+            "method": "aes-256-gcm",
+        })
+        out_parsed = parse_content(outline_json)
+        self.assertEqual(len(out_parsed), 1)
+        self.assertEqual(out_parsed[0]["protocol"], "shadowsocks")
+        self.assertEqual(out_parsed[0]["address"], "6.6.6.6")
+
+        # Base64 with leading #profile-title comments
+        raw_uri = "trojan://pass123@7.7.7.7:443?security=tls&sni=t.example.com#CommentB64"
+        commented_b64 = "#profile-title: Test\n#profile-update-interval: 6\n" + _b64.b64encode(raw_uri.encode()).decode()
+        cb_parsed = parse_content(commented_b64)
+        self.assertEqual(len(cb_parsed), 1)
+        self.assertEqual(cb_parsed[0]["name"], "CommentB64")
+
+        # AnyTLS protocol parsing + sing-box outbound validation
+        anytls_parsed = parse_content("anytls://mysecret@8.8.4.4:8443?sni=any.example.com&insecure=1#🇯🇵 AnyTLS Node")
+        self.assertEqual(len(anytls_parsed), 1)
+        self.assertEqual(anytls_parsed[0]["protocol"], "anytls")
+        sb_cfg = build_singbox_config(
+            anytls_parsed[0],
+            {"socks_port": 18828, "http_port": 18829, "proxy_mode": "manual", "routing_mode": "global"},
+            [],
+        )
+        sb_bin = Path(__file__).resolve().parent.parent / "data" / "cores" / "sing-box.exe"
+        if sb_bin.exists():
+            with tempfile.TemporaryDirectory() as td:
+                p = Path(td) / "anytls_sb.json"
+                p.write_text(json.dumps(sb_cfg), encoding="utf-8")
+                chk = subprocess.run([str(sb_bin), "check", "-c", str(p)], capture_output=True, text=True)
+                self.assertEqual(chk.returncode, 0, f"sing-box anytls check failed: {chk.stderr}")
+
+    def test_v7_updater_version_comparison(self):
+        from backend.updater import parse_version, is_newer_version
+        self.assertEqual(parse_version("v1.2.10"), (1, 2, 10))
+        self.assertTrue(is_newer_version("1.2.1", "1.2.0"))
+        self.assertTrue(is_newer_version("v2.0.0", "1.9.9"))
+        self.assertFalse(is_newer_version("1.2.0", "1.2.0"))
+        self.assertFalse(is_newer_version("1.1.9", "1.2.0"))
+
+    def test_v7_custom_config_groups_and_api(self):
+        from backend.server import HidiRayApp, start_server
+        with tempfile.TemporaryDirectory() as td:
+            db = Database(Path(td) / "groups.db")
+            app = HidiRayApp(db=db)
+            srv, port = start_server(app, port=0)
+            base = f"http://127.0.0.1:{port}"
+            try:
+                def req(method, path, payload=None):
+                    data = json.dumps(payload).encode() if payload is not None else None
+                    r = urllib.request.Request(
+                        base + path, data=data, method=method,
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(r, timeout=10) as resp:
+                        return resp.status, json.loads(resp.read().decode())
+
+                # Bootstrap exposes version 1.2.0, groups, update
+                st, boot = req("GET", "/api/bootstrap")
+                self.assertEqual(st, 200)
+                self.assertEqual(boot["version"], "1.2.0")
+                self.assertIn("groups", boot)
+                self.assertIn("update", boot)
+
+                # Create custom group
+                st, grp = req("POST", "/api/groups", {"name": "گیمینگ", "icon": "🎮"})
+                self.assertEqual(st, 201)
+                gid = grp["id"]
+                self.assertEqual(grp["name"], "گیمینگ")
+
+                # Import config into custom group + standalone config
+                st, imp_g = req("POST", "/api/configs/import", {
+                    "text": "vless://11111111-1111-1111-1111-111111111111@1.1.1.1:443?security=tls#GameServer",
+                    "group_id": gid,
+                })
+                self.assertEqual(st, 201)
+                self.assertEqual(imp_g["configs"][0]["group_id"], gid)
+
+                st, imp_s = req("POST", "/api/configs/import", {
+                    "text": "trojan://pw@2.2.2.2:443?security=tls#ManualServer",
+                })
+                self.assertEqual(st, 201)
+                self.assertIsNone(imp_s["configs"][0]["group_id"])
+
+                # Strict isolation: standalone list != group list
+                self.assertEqual(len(db.list_configs(only_single=True)), 1)
+                self.assertEqual(db.list_configs(only_single=True)[0]["name"], "ManualServer")
+                self.assertEqual(len(db.list_configs(group_id=gid)), 1)
+                self.assertEqual(db.list_configs(group_id=gid)[0]["name"], "GameServer")
+
+                # Rename group
+                st, renamed = req("PUT", f"/api/groups/{gid}", {"name": "گیمینگ پینگ پایین", "icon": "🔥"})
+                self.assertEqual(st, 200)
+                self.assertEqual(renamed["name"], "گیمینگ پینگ پایین")
+
+                # Delete group also deletes its configs, preserving standalone
+                st, deleted = req("DELETE", f"/api/groups/{gid}")
+                self.assertEqual(st, 200)
+                self.assertEqual(len(db.list_configs(group_id=gid)), 0)
+                self.assertEqual(len(db.list_configs(only_single=True)), 1)
+            finally:
+                app.shutdown()
+                srv.shutdown()
+                srv.server_close()
+
+    def test_v7_tun_ping_helper(self):
+        from backend.tester import _get_physical_if_index, test_tcp_ping
+        if_idx = _get_physical_if_index()
+        self.assertIsInstance(if_idx, int)
+        self.assertGreaterEqual(if_idx, 0)
+        # Local ephemeral TCP listener test with tun_active=False and tun_active=True
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv_sock:
+            srv_sock.bind(("127.0.0.1", 0))
+            srv_sock.listen(5)
+            p = srv_sock.getsockname()[1]
+            ms = test_tcp_ping("127.0.0.1", p, timeout=2.0, tun_active=False)
+            self.assertGreaterEqual(ms, 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

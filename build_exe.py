@@ -58,8 +58,11 @@ def install_cores_to_appdata() -> Path:
         for name in names:
             src = src_dir / name
             if src.is_file():
-                shutil.copy2(src, dst_dir / name)
-                print(f"Installed {name} -> {dst_dir}", flush=True)
+                try:
+                    shutil.copy2(src, dst_dir / name)
+                    print(f"Installed {name} -> {dst_dir}", flush=True)
+                except PermissionError:
+                    print(f"Skipped locked {name} (already running in {dst_dir})", flush=True)
     return app_data
 
 

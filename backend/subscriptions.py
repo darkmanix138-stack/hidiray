@@ -139,7 +139,15 @@ def fetch_subscription(
     modes.extend(["system", "direct"])
 
     ua_list = [user_agent or "HiddifyNext/2.5.7"]
-    for fallback_ua in ("v2rayN/6.60", "HiddifyNext/2.5.7"):
+    for fallback_ua in (
+        "v2rayN/6.60",
+        "HiddifyNext/2.5.7",
+        "v2rayNG/1.9.30",
+        "clash-verge/v2.0.0",
+        "sing-box/1.11.0",
+        "Happ/2.0",
+        "Mozilla/5.0",
+    ):
         if fallback_ua not in ua_list:
             ua_list.append(fallback_ua)
 
