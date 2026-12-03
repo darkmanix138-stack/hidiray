@@ -2,7 +2,7 @@
 !include "MUI2.nsh"
 
 !define APP_NAME "HidiRay"
-!define APP_VERSION "1.2.1"
+!define APP_VERSION "1.3.0"
 !define APP_PUBLISHER "DarkManix"
 !define APP_EXE "HidiRay.exe"
 !define APP_REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -46,7 +46,9 @@ Section "HidiRay App + Iran Geo Rules (Required)" SecMain
   nsExec::ExecToLog 'taskkill /F /T /IM HidiRay.exe'
   nsExec::ExecToLog 'powershell -NoProfile -WindowStyle Hidden -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like \"*\\HidiRay\\data\\cores\\*\" } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
 
-  File "..\dist\HidiRay.exe"
+  ; Clean old extracted runtime before installing fast --onedir build (instant launch, lower RAM)
+  RMDir /r "$INSTDIR\_internal"
+  File /r "..\dist\HidiRay-Fast\*.*"
   File "..\data\hidiray.ico"
 
   ; Install verified Iran geoip.dat & geosite.dat so Xray works out-of-the-box with zero EOF errors
@@ -83,10 +85,11 @@ Section "Start HidiRay automatically with Windows" SecStartup
 SectionEnd
 
 Section "Uninstall"
-  nsExec::ExecToLog 'taskkill /F /IM HidiRay.exe'
+  nsExec::ExecToLog 'taskkill /F /T /IM HidiRay.exe'
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\hidiray.ico"
   Delete "$INSTDIR\Uninstall.exe"
+  RMDir /r "$INSTDIR\_internal"
   RMDir "$INSTDIR"
 
   Delete "$DESKTOP\${APP_NAME}.lnk"

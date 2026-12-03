@@ -66,32 +66,35 @@ def install_cores_to_appdata() -> Path:
     return app_data
 
 
-def build() -> None:
-    generate_icon(ICON_PATH)
+EXCLUDED_MODULES = (
+    "tkinter",
+    "_tkinter",
+    "unittest",
+    "pydoc",
+    "doctest",
+    "test",
+    "setuptools",
+    "pip",
+    "wheel",
+    "xmlrpc",
+    "ftplib",
+    "imaplib",
+    "poplib",
+    "smtplib",
+    "nntplib",
+    "telnetlib",
+    "turtle",
+    "lib2to3",
+)
 
-    # Remove old onedir folder if present so dist\HidiRay.exe is unambiguous
-    old_dir = ROOT / "dist" / "HidiRay"
-    if old_dir.is_dir():
-        shutil.rmtree(old_dir, ignore_errors=True)
 
-    # If HidiRay.exe is currently running, rename it out of the way cleanly (safe on Windows NTFS)
-    target_exe = ROOT / "dist" / "HidiRay.exe"
-    if target_exe.is_file():
-        try:
-            target_exe.unlink()
-        except PermissionError:
-            import time as _t
-            backup_old = ROOT / "dist" / f"HidiRay.old.{int(_t.time())}.exe"
-            target_exe.rename(backup_old)
-            print(f"Existing HidiRay.exe is running; moved to {backup_old.name}", flush=True)
-
-    cmd = [
+def _pyinstaller_common_args() -> list[str]:
+    args = [
         sys.executable,
         "-m",
         "PyInstaller",
         "--noconfirm",
         "--clean",
-        "--onefile",
         "--windowed",
         "--name",
         "HidiRay",
@@ -107,17 +110,48 @@ def build() -> None:
         "clr_loader",
         "--hidden-import",
         "pystray._win32",
-        "--hidden-import",
-        "PIL._tkinter_finder",
-        str(ROOT / "main.py"),
     ]
-    print("Running PyInstaller (--onefile):", " ".join(cmd), flush=True)
-    subprocess.check_call(cmd, cwd=str(ROOT))
+    for mod in EXCLUDED_MODULES:
+        args.extend(["--exclude-module", mod])
+    return args
+
+
+def build() -> None:
+    generate_icon(ICON_PATH)
+
+    # Clean previous dist\HidiRay-Fast & dist\HidiRay staging folders
+    fast_dir = ROOT / "dist" / "HidiRay-Fast"
+    onedir_out = ROOT / "dist" / "HidiRay"
+    for d in (fast_dir, onedir_out):
+        if d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
+
+    # 1. Build ULTRA-FAST --onedir layout (for HidiRay-Setup.exe: instant boot, zero temp extraction, 1 process!)
+    cmd_dir = _pyinstaller_common_args() + ["--onedir", str(ROOT / "main.py")]
+    print("Running PyInstaller (--onedir fast install):", " ".join(cmd_dir), flush=True)
+    subprocess.check_call(cmd_dir, cwd=str(ROOT))
+    onedir_out.rename(fast_dir)
+    print(f"Fast onedir build complete -> {fast_dir}", flush=True)
+
+    # 2. Build slim portable single-file HidiRay.exe (--onefile)
+    target_exe = ROOT / "dist" / "HidiRay.exe"
+    if target_exe.is_file():
+        try:
+            target_exe.unlink()
+        except PermissionError:
+            import time as _t
+            backup_old = ROOT / "dist" / f"HidiRay.old.{int(_t.time())}.exe"
+            target_exe.rename(backup_old)
+            print(f"Existing HidiRay.exe is running; moved to {backup_old.name}", flush=True)
+
+    cmd_onefile = _pyinstaller_common_args() + ["--onefile", str(ROOT / "main.py")]
+    print("Running PyInstaller (--onefile portable):", " ".join(cmd_onefile), flush=True)
+    subprocess.check_call(cmd_onefile, cwd=str(ROOT))
 
     install_cores_to_appdata()
 
     exe_path = ROOT / "dist" / "HidiRay.exe"
-    print(f"\nSingle-file build complete! Executable: {exe_path} ({exe_path.stat().st_size:,} bytes)", flush=True)
+    print(f"\nBuilds complete!\n - Fast Setup dir: {fast_dir}\n - Portable EXE: {exe_path} ({exe_path.stat().st_size:,} bytes)", flush=True)
 
 
 if __name__ == "__main__":

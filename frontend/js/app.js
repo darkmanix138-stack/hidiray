@@ -2,24 +2,24 @@
 
 (function () {
   const THEME_LIST = [
-    { id: "dark", key: "themeDark", c1: "#0d9488", c2: "#6ee7b7", c3: "#10b981", glow: "rgba(16,185,129,0.55)" },
-    { id: "venom", key: "themeVenom", c1: "#09060e", c2: "#f8fafc", c3: "#f43f5e", glow: "rgba(244,63,94,0.68)", isVenom: true },
-    { id: "cyber", key: "themeCyber", c1: "#ec4899", c2: "#67e8f9", c3: "#a855f7", glow: "rgba(168,85,247,0.58)" },
-    { id: "matrix", key: "themeMatrix", c1: "#15803d", c2: "#bbf7d0", c3: "#22c55e", glow: "rgba(34,197,94,0.6)" },
-    { id: "galaxy", key: "themeGalaxy", c1: "#f472b6", c2: "#c7d2fe", c3: "#818cf8", glow: "rgba(129,140,248,0.58)" },
-    { id: "ocean", key: "themeOcean", c1: "#1d4ed8", c2: "#a5f3fc", c3: "#06b6d4", glow: "rgba(6,182,212,0.58)" },
-    { id: "nord", key: "themeNord", c1: "#3b82f6", c2: "#e0f2fe", c3: "#38bdf8", glow: "rgba(56,189,248,0.55)" },
-    { id: "sunset", key: "themeSunset", c1: "#e11d48", c2: "#fde047", c3: "#f97316", glow: "rgba(249,115,22,0.58)" },
-    { id: "amoled", key: "themeAmoled", c1: "#020409", c2: "#34d399", c3: "#0f172a", glow: "rgba(52,211,153,0.6)", isAmoled: true },
-    { id: "light", key: "themeLight", c1: "#34d399", c2: "#ffffff", c3: "#bae6fd", glow: "rgba(56,189,248,0.5)", isLight: true },
+    { id: "dark", key: "themeDark", c1: "#047857", c2: "#6ee7b7", c3: "#10b981", glow: "rgba(16,185,129,0.58)" },
+    { id: "venom", key: "themeVenom", c1: "#090610", c2: "#f8fafc", c3: "#ff2e63", glow: "rgba(255,46,99,0.72)", isVenom: true },
+    { id: "cyber", key: "themeCyber", c1: "#d946ef", c2: "#67e8f9", c3: "#00e5ff", glow: "rgba(0,229,255,0.6)" },
+    { id: "matrix", key: "themeMatrix", c1: "#15803d", c2: "#bbf7d0", c3: "#22c55e", glow: "rgba(34,197,94,0.62)" },
+    { id: "galaxy", key: "themeGalaxy", c1: "#f472b6", c2: "#c7d2fe", c3: "#818cf8", glow: "rgba(129,140,248,0.6)" },
+    { id: "ocean", key: "themeOcean", c1: "#0e7490", c2: "#a5f3fc", c3: "#06b6d4", glow: "rgba(6,182,212,0.6)" },
+    { id: "nord", key: "themeNord", c1: "#2563eb", c2: "#e0f2fe", c3: "#60a5fa", glow: "rgba(96,165,250,0.58)" },
+    { id: "sunset", key: "themeSunset", c1: "#fb7185", c2: "#fde68a", c3: "#fb923c", glow: "rgba(251,146,60,0.6)" },
+    { id: "amoled", key: "themeAmoled", c1: "#000000", c2: "#2dd4bf", c3: "#0f172a", glow: "rgba(45,212,191,0.62)", isAmoled: true },
+    { id: "light", key: "themeLight", c1: "#059669", c2: "#ffffff", c3: "#bae6fd", glow: "rgba(5,150,105,0.45)", isLight: true },
   ];
 
   const S = {
     view: "home",
-    version: "1.2.1",
+    version: "1.3.0",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "1.2.1", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "1.3.0", download_url: "", release_url: "" },
     updateDismissed: false,
     checkingUpdate: false,
     state: { status: "disconnected", proxy_mode: "system", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },
@@ -90,6 +90,7 @@
     S.logs = data.logs || [];
 
     applyTheme(S.settings.theme || "dark");
+    applyLiteMode(Boolean(S.settings.lite_mode));
     window.applyLanguage(S.settings.language || "fa");
     applyTheme(S.settings.theme || "dark");
     updateChromeStatus();
@@ -352,6 +353,36 @@
     S.chart.draw();
   }
 
+  function applyLiteMode(enabled) {
+    const on = Boolean(enabled);
+    document.documentElement.classList.toggle("lite-mode", on);
+    if (window.BG3D && typeof window.BG3D.setLiteMode === "function") {
+      window.BG3D.setLiteMode(on);
+    }
+  }
+
+  function openDrawer() {
+    const sb = document.getElementById("appSidebar");
+    const bd = document.getElementById("sidebarBackdrop");
+    if (sb) sb.classList.add("open");
+    if (bd) bd.classList.add("open");
+  }
+
+  function closeDrawer() {
+    const sb = document.getElementById("appSidebar");
+    const bd = document.getElementById("sidebarBackdrop");
+    const menu = document.getElementById("themeOrbMenu");
+    if (sb) sb.classList.remove("open");
+    if (bd) bd.classList.remove("open");
+    if (menu) menu.classList.add("hidden");
+  }
+
+  function toggleDrawer() {
+    const sb = document.getElementById("appSidebar");
+    if (sb && sb.classList.contains("open")) closeDrawer();
+    else openDrawer();
+  }
+
   async function selectTheme(themeId) {
     S.settings.theme = themeId;
     applyTheme(themeId);
@@ -390,7 +421,8 @@
     const coreChip = document.getElementById("topbarCoreChip");
     if (st === "connected" && S.state.active_core) {
       coreChip.style.display = "inline-flex";
-      coreChip.textContent = `${S.state.active_core} • :${S.state.http_port}`;
+      const modeTag = S.state.proxy_mode === "pac" ? "PAC • " : S.state.proxy_mode === "tun" ? "TUN • " : "";
+      coreChip.textContent = `${S.state.active_core} • ${modeTag}:${S.state.http_port}`;
     } else {
       coreChip.style.display = "none";
     }
@@ -402,8 +434,21 @@
   }
 
   function bindGlobalChrome() {
+    const drawerToggle = document.getElementById("btnDrawerToggle");
+    if (drawerToggle) drawerToggle.onclick = () => toggleDrawer();
+    const drawerClose = document.getElementById("btnDrawerClose");
+    if (drawerClose) drawerClose.onclick = () => closeDrawer();
+    const drawerBackdrop = document.getElementById("sidebarBackdrop");
+    if (drawerBackdrop) drawerBackdrop.onclick = () => closeDrawer();
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeDrawer();
+    });
+
     document.querySelectorAll("#navList .nav-item").forEach((btn) => {
-      btn.onclick = () => switchView(btn.getAttribute("data-view"));
+      btn.onclick = () => {
+        switchView(btn.getAttribute("data-view"));
+        closeDrawer();
+      };
     });
 
     document.getElementById("btnLangToggle").onclick = async () => {
@@ -873,6 +918,11 @@
           <div class="banner-warn">
             <span>🛡️ ${window.t("tunAdminWarn")}</span>
             <button class="btn btn-secondary btn-sm" id="btnRelaunchAdmin">${window.t("relaunchAdmin")}</button>
+          </div>` : ""}
+
+        ${S.settings.proxy_mode === "pac" ? `
+          <div class="pac-info-banner">
+            <span>🇮🇷 ${window.t("pacActiveBanner")}</span>
           </div>` : ""}
 
         <!-- Left Hero Card (Hiddify Power Button + Source Switcher) -->
@@ -2494,6 +2544,7 @@
         renderSettings();
       }
       if (patch.theme) applyTheme(patch.theme);
+      if ("lite_mode" in patch) applyLiteMode(patch.lite_mode);
       updateChromeStatus();
       window.toast(window.t("settingsSaved"));
     };
@@ -2545,6 +2596,13 @@
               <div class="setting-hint">${window.t("setAutoReconnectHint")}</div>
             </div>
             <label class="switch"><input type="checkbox" id="stAutoReconn" ${st.auto_reconnect !== false ? "checked" : ""}><span class="switch-slider"></span></label>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">⚡ ${window.t("setLiteMode")}</div>
+              <div class="setting-hint">${window.t("setLiteModeDesc")}</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="stLiteMode" ${st.lite_mode ? "checked" : ""}><span class="switch-slider"></span></label>
           </div>
         </div>
 
@@ -2702,6 +2760,7 @@
     document.getElementById("stStartWin").onchange = (e) => saveSetting({ start_with_windows: e.target.checked });
     document.getElementById("stAutoConn").onchange = (e) => saveSetting({ auto_connect: e.target.checked });
     document.getElementById("stAutoReconn").onchange = (e) => saveSetting({ auto_reconnect: e.target.checked });
+    document.getElementById("stLiteMode").onchange = (e) => saveSetting({ lite_mode: e.target.checked });
     const chkUpdBtn = document.getElementById("btnCheckUpdates");
     if (chkUpdBtn) chkUpdBtn.onclick = () => runUpdateCheck(true);
     const setUpdNow = document.getElementById("btnSettingsUpdateNow");

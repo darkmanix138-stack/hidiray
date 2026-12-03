@@ -47,7 +47,7 @@ from backend.core_manager import cleanup_orphan_cores
 from backend.database import Database
 from backend.paths import CORES_DIR, LOGS_DIR, RUNTIME_DIR, ensure_dirs
 from backend.server import HidiRayApp, start_server
-from backend.sysproxy import is_admin
+from backend.sysproxy import is_admin, trim_process_memory
 from backend.taskbar import TaskbarController, set_app_user_model_id
 
 INSTANCE_FILE = RUNTIME_DIR / "instance.json"
@@ -294,16 +294,19 @@ def main() -> None:
 
     app.set_window_callbacks(on_show=show_window, on_quit=quit_app)
 
-    # Start native System Tray
-    try:
-        from backend.tray import TrayController
-        tray = TrayController(app, on_show=show_window, on_quit=quit_app)
-        tray.start()
-        tray_holder["tray"] = tray
-        app.set_tray_refresh_callback(tray.refresh)
-    except Exception as exc:
-        app.core.log("WARNING", f"System tray unavailable: {exc}")
-        _write_startup_log(f"Tray error: {exc}")
+    # Start native System Tray asynchronously so the main window appears immediately
+    def _start_tray_async() -> None:
+        try:
+            from backend.tray import TrayController
+            tray = TrayController(app, on_show=show_window, on_quit=quit_app)
+            tray.start()
+            tray_holder["tray"] = tray
+            app.set_tray_refresh_callback(tray.refresh)
+        except Exception as exc:
+            app.core.log("WARNING", f"System tray unavailable: {exc}")
+            _write_startup_log(f"Tray error: {exc}")
+
+    threading.Thread(target=_start_tray_async, daemon=True).start()
 
     # Load user's saved window dimensions (compact 960x640 default!)
     win_w = int(settings.get("window_width") or 960)
@@ -351,6 +354,7 @@ def main() -> None:
                 return True
             if app.db.get_settings().get("close_to_tray", True) and tray_holder.get("tray"):
                 win.hide()
+                threading.Timer(0.4, trim_process_memory).start()
                 return False
             return True
 

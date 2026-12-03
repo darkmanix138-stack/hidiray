@@ -16,8 +16,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-import qrcode
-
 from backend import __author__, __github__, __version__
 from backend.config_builder import (
     build_singbox_config,
@@ -28,6 +26,7 @@ from backend.config_builder import (
 from backend.core_manager import CoreManager
 from backend.database import Database
 from backend.downloader import CoreDownloader
+from backend.pac import IRAN_DIRECT_DOMAINS, generate_pac_script
 from backend.parsers import (
     config_to_uri,
     is_info_placeholder_node,
@@ -88,6 +87,7 @@ class HidiRayApp:
             "notes": "",
             "error": "",
         }
+        self.core.has_ui_clients_cb = lambda: bool(self._sse_clients)
         self.core.add_listener(self._on_core_event)
 
         # Start periodic subscription auto-updater thread + one-shot startup update check
@@ -155,7 +155,7 @@ class HidiRayApp:
     # ------------------------------------------------------------------
 
     def _startup_update_check(self) -> None:
-        if self._stop_bg.wait(3.5):
+        if self._stop_bg.wait(6.0):
             return
         try:
             self.run_update_check()
@@ -524,6 +524,7 @@ class HidiRayApp:
         return {"found": True, "best": best_cfg, "delay": best_ms, "top": top_cfgs, "state": conn_state}
 
     def make_qr_data_url(self, text: str) -> str:
+        import qrcode  # Lazy import to speed up startup & lower base RAM
         img = qrcode.make(text)
         buf = io.BytesIO()
         img.save(buf, format="PNG")
@@ -533,6 +534,7 @@ class HidiRayApp:
     def shutdown(self) -> None:
         self._stop_bg.set()
         self.core.shutdown()
+        self.db.close()
 
 
 # ===========================================================================
@@ -636,6 +638,31 @@ def _make_handler(app: HidiRayApp):
                 if path == "/api/groups":
                     self._send_json(app.db.list_groups())
                     return
+                if path == "/pac/proxy.pac":
+                    st = app.db.get_settings()
+                    rules = app.db.list_routing_rules()
+                    http_p = app.core.active_http_port or int(st.get("http_port") or 10809)
+                    socks_p = app.core.active_socks_port or int(st.get("socks_port") or 10808)
+                    pac_js = generate_pac_script(
+                        http_port=http_p,
+                        socks_port=socks_p,
+                        routing_rules=rules,
+                        routing_preset=str(st.get("routing_preset") or "bypass_iran"),
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ns-proxy-autoconfig; charset=utf-8")
+                    self.send_header("Content-Length", str(len(pac_js)))
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                    self.end_headers()
+                    self.wfile.write(pac_js)
+                    return
+                if path == "/api/pac/info":
+                    self._send_json({
+                        "pac_url": app.core.active_pac_url or (f"{app.core.pac_base_url}/pac/proxy.pac" if app.core.pac_base_url else ""),
+                        "iran_domain_count": len(IRAN_DIRECT_DOMAINS),
+                        "active": app.core.status == "connected" and app.core.active_proxy_mode == "pac",
+                    })
+                    return
                 if path == "/api/update/check":
                     self._send_json(app.update_info if app.update_info.get("checked") else app.run_update_check())
                     return
@@ -723,7 +750,7 @@ def _make_handler(app: HidiRayApp):
 
                 if path == "/api/mode":
                     mode = str(body.get("proxy_mode") or "system").lower()
-                    if mode not in ("system", "tun", "manual"):
+                    if mode not in ("system", "pac", "tun", "manual"):
                         self._send_json({"error": "Invalid proxy mode"}, 400)
                         return
                     app.db.update_settings({"proxy_mode": mode})
@@ -1170,5 +1197,6 @@ def start_server(app: HidiRayApp, port: int | None = None) -> tuple[ThreadingHTT
     actual_port = port or find_free_port(18890)
     server = ThreadingHTTPServer(("127.0.0.1", actual_port), _make_handler(app))
     server.daemon_threads = True
+    app.core.pac_base_url = f"http://127.0.0.1:{actual_port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, actual_port

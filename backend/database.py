@@ -43,6 +43,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "start_with_windows": False,
     "auto_connect": False,
     "auto_reconnect": True,
+    "lite_mode": False,
     "custom_xray_path": "",
     "custom_singbox_path": "",
     "selected_config_id": None,
@@ -62,21 +63,45 @@ class Database:
         ensure_dirs()
         self.db_path = db_path or DB_PATH
         self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
         self._init_schema()
+
+    def _get_conn(self) -> sqlite3.Connection:
+        if self._conn is None:
+            conn = sqlite3.connect(str(self.db_path), timeout=15, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA cache_size = -2000")
+            conn.execute("PRAGMA temp_store = MEMORY")
+            self._conn = conn
+        return self._conn
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path), timeout=15, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
+        conn = self._get_conn()
         try:
             yield conn
             conn.commit()
         except Exception:
             conn.rollback()
             raise
-        finally:
-            conn.close()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                except Exception:
+                    pass
+                self._conn = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:

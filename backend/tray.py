@@ -106,6 +106,12 @@ class TrayController:
                         radio=True,
                     ),
                     pystray.MenuItem(
+                        self._lbl("PAC (سایت ایرانی مستقیم)", "PAC (Iran Direct)"),
+                        _set_mode("pac"),
+                        checked=lambda item: mode == "pac",
+                        radio=True,
+                    ),
+                    pystray.MenuItem(
                         "TUN (VPN)",
                         _set_mode("tun"),
                         checked=lambda item: mode == "tun",

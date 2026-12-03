@@ -15,10 +15,13 @@ import re
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-try:
-    import yaml
-except ImportError:  # pragma: no cover
-    yaml = None  # type: ignore
+def _load_yaml_safe(text: str) -> Any:
+    """Lazy-import PyYAML only when Clash/Mihomo YAML is encountered (faster startup, lower RAM)."""
+    try:
+        import yaml as _yaml
+        return _yaml.safe_load(text)
+    except Exception:
+        return None
 
 SUPPORTED_SCHEMES = (
     "vless://",
@@ -1204,9 +1207,9 @@ def parse_content(text: str) -> list[dict[str, Any]]:
         return direct
 
     # 3. Clash / Mihomo YAML
-    if yaml is not None and ("proxies:" in stripped or "server:" in stripped):
+    if "proxies:" in stripped or "server:" in stripped:
         try:
-            doc = yaml.safe_load(stripped)
+            doc = _load_yaml_safe(stripped)
             if isinstance(doc, dict) and isinstance(doc.get("proxies"), list):
                 clash_nodes = []
                 for p in doc["proxies"]:
@@ -1235,8 +1238,8 @@ def parse_content(text: str) -> list[dict[str, Any]]:
                 parsed_json = _parse_singbox_or_xray_json(json.loads(dec_strip))
                 if parsed_json:
                     return parsed_json
-            if yaml is not None and "proxies:" in dec_strip:
-                doc = yaml.safe_load(dec_strip)
+            if "proxies:" in dec_strip:
+                doc = _load_yaml_safe(dec_strip)
                 if isinstance(doc, dict) and isinstance(doc.get("proxies"), list):
                     clash_nodes = [c for p in doc["proxies"] if isinstance(p, dict) and (c := _parse_clash_proxy(p))]
                     if clash_nodes:

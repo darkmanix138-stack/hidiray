@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from backend.pac import IRAN_DIRECT_DOMAINS
 from backend.paths import ASSETS_DIR, CORES_DIR
 
 SINGBOX_ONLY_PROTOCOLS = {"hysteria2", "tuic", "anytls"}
@@ -624,7 +625,9 @@ def build_xray_config(
         "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10",
     ]
     if preset == "bypass_iran":
-        ir_domains = ["regexp:\\.ir$", "domain:ir", "domain:shaparak.ir", "domain:digikala.com", "domain:aparat.com", "domain:divar.ir", "domain:snapp.ir"]
+        ir_domains = ["regexp:\\.ir$", "domain:ir"] + [
+            f"domain:{d}" for d in IRAN_DIRECT_DOMAINS if not d.endswith(".ir")
+        ]
         if "IR" in geosite_codes:
             ir_domains.insert(0, "geosite:ir")
         elif "CATEGORY-IR" in geosite_codes:
@@ -1104,9 +1107,10 @@ def build_singbox_config(
                 sb_rules.append(rule_obj)
 
     preset = str(settings.get("routing_preset", "bypass_iran")).lower()
+    sb_iran_suffixes = [".ir"] + [d for d in IRAN_DIRECT_DOMAINS if not d.endswith(".ir")]
     if preset == "bypass_iran":
         sb_rules.append({
-            "domain_suffix": [".ir", "digikala.com", "aparat.com", "divar.ir", "snapp.ir", "shaparak.ir"],
+            "domain_suffix": sb_iran_suffixes,
             "outbound": "direct",
         })
 
@@ -1137,7 +1141,7 @@ def build_singbox_config(
         })
     if preset == "bypass_iran":
         dns_rules.append({
-            "domain_suffix": [".ir", "digikala.com", "aparat.com", "divar.ir", "snapp.ir", "shaparak.ir"],
+            "domain_suffix": sb_iran_suffixes,
             "server": default_resolver,
         })
 

@@ -13,14 +13,17 @@
       this.tx = 0;
       this.ty = 0;
       this.raf = null;
+      this.liteMode = false;
+      this.focused = true;
+      this._lastFrame = 0;
       this._initGeometry();
     }
 
     _initGeometry() {
       // 1. Detailed Geodesic Sphere + Satellite Arcs for 'dark'
       this.globePts = [];
-      const latSteps = 12;
-      const lonSteps = 22;
+      const latSteps = 10;
+      const lonSteps = 18;
       for (let i = 1; i < latSteps; i++) {
         const phi = (Math.PI * i) / latSteps;
         for (let j = 0; j < lonSteps; j++) {
@@ -39,7 +42,7 @@
       this.globeLatSteps = latSteps;
 
       // 2. Floating 3D polyhedra / crystals / cubes
-      this.shapes = Array.from({ length: 16 }, (_, idx) => ({
+      this.shapes = Array.from({ length: 12 }, (_, idx) => ({
         x: (Math.random() - 0.5) * 1050,
         y: (Math.random() - 0.5) * 600,
         z: 140 + Math.random() * 620,
@@ -53,7 +56,7 @@
       }));
 
       // 3. 3D Starfield / Embers / Bubbles / Snowflakes
-      this.particles = Array.from({ length: 180 }, (_, idx) => ({
+      this.particles = Array.from({ length: 115 }, (_, idx) => ({
         x: (Math.random() - 0.5) * 1500,
         y: (Math.random() - 0.5) * 950,
         z: 40 + Math.random() * 980,
@@ -64,7 +67,7 @@
       }));
 
       // 4. 3D Logarithmic Spiral Galaxy Stars for 'galaxy'
-      this.galaxyStars = Array.from({ length: 320 }, (_, i) => {
+      this.galaxyStars = Array.from({ length: 200 }, (_, i) => {
         const arm = i % 4;
         const dist = Math.pow(Math.random(), 0.72) * 460;
         const twist = dist * 0.0135 + (arm * Math.PI) / 2;
@@ -80,7 +83,7 @@
       });
 
       // 5. 3D Matrix Cyber Rain Streams for 'matrix'
-      this.matrixStreams = Array.from({ length: 58 }, () => ({
+      this.matrixStreams = Array.from({ length: 42 }, () => ({
         x: (Math.random() - 0.5) * 1300,
         y: (Math.random() - 0.5) * 800,
         z: 60 + Math.random() * 840,
@@ -90,8 +93,8 @@
       }));
 
       // 6. 3D Living Symbiote Tendrils for 'venom'
-      this.venomTendrils = Array.from({ length: 14 }, (_, i) => ({
-        angle: (i / 14) * Math.PI * 2 + (Math.random() - 0.5) * 0.25,
+      this.venomTendrils = Array.from({ length: 12 }, (_, i) => ({
+        angle: (i / 12) * Math.PI * 2 + (Math.random() - 0.5) * 0.25,
         phase: Math.random() * Math.PI * 2,
         speed: 0.75 + Math.random() * 0.85,
         reach: 0.34 + Math.random() * 0.28,
@@ -102,43 +105,65 @@
 
     mount(canvasEl) {
       this.canvas = canvasEl;
-      this.ctx = canvasEl.getContext("2d");
+      this.ctx = canvasEl.getContext("2d", { alpha: true, desynchronized: true });
       this._resize();
-      window.addEventListener("resize", () => this._resize());
+      window.addEventListener("resize", () => this._resize(), { passive: true });
       window.addEventListener("mousemove", (e) => {
-        if (!this.w || !this.h) return;
+        if (!this.w || !this.h || this.liteMode) return;
         this.tx = (e.clientX / this.w - 0.5) * 2;
         this.ty = (e.clientY / this.h - 0.5) * 2;
-      });
+      }, { passive: true });
+      window.addEventListener("focus", () => { this.focused = true; }, { passive: true });
+      window.addEventListener("blur", () => { this.focused = false; }, { passive: true });
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) this.stop();
-        else this.start();
+        else if (!this.liteMode) this.start();
       });
       this.start();
     }
 
     setTheme(theme) {
       this.theme = theme || "dark";
+      if (this.liteMode && this.ctx) this._render();
+    }
+
+    setLiteMode(enabled) {
+      this.liteMode = Boolean(enabled);
+      if (this.liteMode) {
+        this.stop();
+        if (this.ctx) this._render(); // Render 1 crisp static 3D frame -> 0% ongoing CPU/GPU!
+      } else if (!document.hidden) {
+        this.start();
+      }
     }
 
     _resize() {
       if (!this.canvas) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+      // Cap DPR to 1.0 for ambient 3D background: cuts shaded pixels by up to 75% on HiDPI displays
+      const dpr = 1;
       this.w = window.innerWidth;
       this.h = window.innerHeight;
       this.canvas.width = Math.floor(this.w * dpr);
       this.canvas.height = Math.floor(this.h * dpr);
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (this.liteMode && this.ctx) this._render();
     }
 
     start() {
-      if (this.raf) return;
-      const tick = () => {
-        this.t += 0.012;
-        this.mx += (this.tx - this.mx) * 0.045;
-        this.my += (this.ty - this.my) * 0.045;
-        this._render();
+      if (this.raf || this.liteMode) return;
+      this._lastFrame = 0;
+      const tick = (now) => {
         this.raf = requestAnimationFrame(tick);
+        if (document.hidden || this.liteMode) return;
+        // Adaptive FPS: 24 FPS focused (silky ambient motion), 5 FPS unfocused -> >60% CPU/GPU savings
+        const minInterval = this.focused ? 41 : 200;
+        if (this._lastFrame && (now - this._lastFrame) < minInterval) return;
+        const dtScale = this._lastFrame ? Math.min(2.5, (now - this._lastFrame) / 16.67) : 1;
+        this._lastFrame = now;
+        this.t += 0.0095 * dtScale;
+        this.mx += (this.tx - this.mx) * 0.06;
+        this.my += (this.ty - this.my) * 0.06;
+        this._render();
       };
       this.raf = requestAnimationFrame(tick);
     }

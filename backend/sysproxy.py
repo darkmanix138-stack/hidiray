@@ -52,9 +52,27 @@ def get_system_proxy_state() -> dict[str, Any]:
                 bypass = str(winreg.QueryValueEx(key, "ProxyOverride")[0])
             except FileNotFoundError:
                 bypass = ""
-            return {"enabled": enabled, "server": server, "bypass": bypass}
+            try:
+                pac_url = str(winreg.QueryValueEx(key, "AutoConfigURL")[0])
+            except FileNotFoundError:
+                pac_url = ""
+            return {"enabled": enabled, "server": server, "bypass": bypass, "pac_url": pac_url}
     except Exception:
-        return {"enabled": False, "server": "", "bypass": ""}
+        return {"enabled": False, "server": "", "bypass": "", "pac_url": ""}
+
+
+def set_pac_proxy(pac_url: str) -> bool:
+    """Enable Windows PAC (Proxy Auto-Config) mode via AutoConfigURL and disable global ProxyEnable."""
+    if sys.platform != "win32":
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, INTERNET_SETTINGS_KEY, 0, winreg.KEY_WRITE) as key:
+            winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 0)
+            winreg.SetValueEx(key, "AutoConfigURL", 0, winreg.REG_SZ, pac_url)
+        _refresh_internet_settings()
+        return True
+    except Exception:
+        return False
 
 
 def set_system_proxy(host: str, http_port: int, bypass: str | None = None) -> bool:
@@ -80,16 +98,35 @@ def set_system_proxy(host: str, http_port: int, bypass: str | None = None) -> bo
 
 
 def clear_system_proxy() -> bool:
-    """Disable Windows System Proxy cleanly."""
+    """Disable Windows System Proxy & PAC AutoConfigURL cleanly."""
     if sys.platform != "win32":
         return False
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, INTERNET_SETTINGS_KEY, 0, winreg.KEY_WRITE) as key:
             winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 0)
+            try:
+                winreg.DeleteValue(key, "AutoConfigURL")
+            except FileNotFoundError:
+                pass
         _refresh_internet_settings()
         return True
     except Exception:
         return False
+
+
+def trim_process_memory() -> None:
+    """Ask Windows to trim idle working-set RAM pages (e.g., when minimized to System Tray)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import gc
+        gc.collect()
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.SetProcessWorkingSetSize.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t]
+        k32.SetProcessWorkingSetSize(k32.GetCurrentProcess(), ctypes.c_size_t(-1).value, ctypes.c_size_t(-1).value)
+    except Exception:
+        pass
 
 
 def get_start_with_windows() -> bool:

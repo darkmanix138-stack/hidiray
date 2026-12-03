@@ -21,8 +21,9 @@ from backend.config_builder import (
     choose_core,
 )
 from backend.downloader import CoreDownloader
+from backend.pac import generate_pac_script
 from backend.paths import ASSETS_DIR, CORES_DIR, RUNTIME_DIR, ensure_dirs
-from backend.sysproxy import clear_system_proxy, is_admin, set_system_proxy
+from backend.sysproxy import clear_system_proxy, is_admin, set_pac_proxy, set_system_proxy
 
 
 def _create_kill_on_close_job() -> int | None:
@@ -238,6 +239,9 @@ class CoreManager:
         self.active_socks_port: int = 10808
         self.active_api_port: int = 10085
         self.active_clash_port: int = 9090
+        self.pac_base_url: str = ""
+        self.active_pac_url: str = ""
+        self.has_ui_clients_cb: Callable[[], bool] | None = None
         self.active_config_json: dict[str, Any] = {}
         self.connected_at: float = 0.0
         self.selected_auto_node: str = ""
@@ -491,8 +495,9 @@ class CoreManager:
                     "auto_sub_id": auto_sub_id,
                 }
 
-            # Apply Windows System Proxy if mode == system (also include direct domain/IP rules in ProxyOverride)
+            # Apply Windows System Proxy / PAC Mode / Manual / TUN
             if self.active_proxy_mode == "system":
+                self.active_pac_url = ""
                 bypass_str = self._build_system_bypass(str(settings.get("system_proxy_bypass") or ""), routing_rules)
                 ok = set_system_proxy(
                     "127.0.0.1",
@@ -503,10 +508,14 @@ class CoreManager:
                     self.log("INFO", f"Windows System Proxy enabled -> 127.0.0.1:{self.active_http_port}")
                 else:
                     self.log("WARNING", "Could not update Windows System Proxy registry.")
+            elif self.active_proxy_mode == "pac":
+                self.refresh_pac_proxy(routing_rules, eff_settings)
             elif self.active_proxy_mode == "manual":
+                self.active_pac_url = ""
                 clear_system_proxy()
                 self.log("INFO", f"Local proxy ready (Manual mode) -> HTTP:{self.active_http_port} / SOCKS5:{self.active_socks_port}")
             elif self.active_proxy_mode == "tun":
+                self.active_pac_url = ""
                 clear_system_proxy()
                 self.log("INFO", "VPN TUN mode active (HidiRayTun interface).")
 
@@ -531,6 +540,36 @@ class CoreManager:
             state = self.get_state()
             self.emit("state", state)
             raise
+
+    def refresh_pac_proxy(
+        self,
+        routing_rules: list[dict[str, Any]] | None,
+        settings: dict[str, Any] | None = None,
+    ) -> bool:
+        """Regenerate proxy.pac and update Windows AutoConfigURL with a cache-busting version param."""
+        preset = str((settings or {}).get("routing_preset") or "bypass_iran").lower()
+        pac_text = generate_pac_script(
+            http_port=self.active_http_port,
+            socks_port=self.active_socks_port,
+            routing_rules=routing_rules,
+            routing_preset=preset,
+        )
+        pac_file = RUNTIME_DIR / "proxy.pac"
+        try:
+            pac_file.write_text(pac_text, encoding="utf-8")
+        except Exception:
+            pass
+        if self.pac_base_url:
+            pac_url = f"{self.pac_base_url}/pac/proxy.pac?v={int(time.time() * 1000)}"
+        else:
+            pac_url = pac_file.as_uri()
+        self.active_pac_url = pac_url
+        ok = set_pac_proxy(pac_url)
+        if ok:
+            self.log("INFO", f"Windows PAC Mode enabled (Iranian sites direct) -> {pac_url}")
+        else:
+            self.log("WARNING", "Could not update Windows PAC AutoConfigURL registry.")
+        return ok
 
     def _build_system_bypass(self, base_bypass: str, routing_rules: list[dict[str, Any]] | None) -> str:
         """Combine default Windows ProxyOverride with user direct (VPN-bypass) domain/IP rules."""
@@ -595,8 +634,9 @@ class CoreManager:
                     pass
             self.log("INFO", f"Stopped {self.active_core or 'core'} process.")
 
-        if self.active_proxy_mode == "system" or self.status == "connected":
+        if self.active_proxy_mode in ("system", "pac") or self.status == "connected":
             clear_system_proxy()
+        self.active_pac_url = ""
 
         self.status = "disconnected"
         self.connected_at = 0.0
@@ -715,12 +755,20 @@ class CoreManager:
                 time.sleep(1.5)
 
     def _xray_traffic_loop(self, proc: subprocess.Popen, xray_path: Path) -> None:
-        """Poll Xray-core StatsService API every 2.2s for real uplink/downlink bytes (reduced spawn overhead)."""
+        """Poll Xray-core StatsService API only while UI is open (0 CPU spawn overhead when minimized to tray)."""
         last_ts = time.time()
         while not self._stop_event.is_set() and proc.poll() is None:
-            time.sleep(2.2)
+            time.sleep(3.0)
             if self._stop_event.is_set() or proc.poll() is not None:
                 break
+            # Skip spawning xray.exe when no UI SSE client is watching (saves huge CPU & Defender overhead in tray)
+            if self.has_ui_clients_cb is not None:
+                try:
+                    if not self.has_ui_clients_cb():
+                        last_ts = time.time()
+                        continue
+                except Exception:
+                    pass
             try:
                 out = subprocess.check_output(
                     [str(xray_path), "api", "statsquery", f"--server=127.0.0.1:{self.active_api_port}", "-pattern", "outbound"],

@@ -470,6 +470,7 @@ class TestDatabaseAndServer(unittest.TestCase):
             self.assertEqual(len(after), 2)
             # Standalone config still completely separate
             self.assertEqual(len(db.list_configs(only_single=True)), 1)
+            db.close()
 
     def test_v7_subscription_wrappers_and_formats(self):
         import base64 as _b64
@@ -613,10 +614,10 @@ class TestDatabaseAndServer(unittest.TestCase):
                     with urllib.request.urlopen(r, timeout=10) as resp:
                         return resp.status, json.loads(resp.read().decode())
 
-                # Bootstrap exposes version 1.2.1, groups, update
+                # Bootstrap exposes version 1.3.0, groups, update
                 st, boot = req("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                self.assertEqual(boot["version"], "1.2.1")
+                self.assertEqual(boot["version"], "1.3.0")
                 self.assertIn("groups", boot)
                 self.assertIn("update", boot)
 
@@ -718,6 +719,64 @@ class TestDatabaseAndServer(unittest.TestCase):
                         app.disconnect_action()
                 finally:
                     app.shutdown()
+
+    def test_v8_pac_mode_script_and_endpoints(self):
+        from backend.pac import IRAN_DIRECT_DOMAINS, generate_pac_script
+        from backend.server import HidiRayApp, start_server
+
+        # Verify pure ES5 PAC script generation & Iranian site coverage
+        pac = generate_pac_script(
+            http_port=10809,
+            socks_port=10808,
+            routing_rules=[
+                {"enabled": True, "rule_type": "domain", "action": "direct", "value": "mybank.example.org"},
+                {"enabled": True, "rule_type": "domain", "action": "proxy", "value": "youtube.com"},
+            ],
+            routing_preset="bypass_iran",
+        )
+        self.assertIn("function FindProxyForURL(url, host)", pac)
+        self.assertIn("PROXY 127.0.0.1:10809; SOCKS5 127.0.0.1:10808; DIRECT", pac)
+        self.assertIn('"digikala.com":1', pac)
+        self.assertIn('"filimo.com":1', pac)
+        self.assertIn('"varzesh3.com":1', pac)
+        self.assertIn('"mybank.example.org":1', pac)
+        self.assertIn('"youtube.com":1', pac)
+        self.assertIn('h.slice(-3) === ".ir"', pac)
+        self.assertNotIn("const ", pac)
+        self.assertNotIn("endsWith(", pac)
+        self.assertGreater(len(IRAN_DIRECT_DOMAINS), 80)
+
+        # Verify HTTP /pac/proxy.pac, /api/pac/info, and POST /api/mode {"proxy_mode": "pac"}
+        with tempfile.TemporaryDirectory() as td:
+            db = Database(Path(td) / "pac.db")
+            app = HidiRayApp(db=db)
+            srv, port = start_server(app, port=0)
+            base = f"http://127.0.0.1:{port}"
+            try:
+                with urllib.request.urlopen(base + "/pac/proxy.pac", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("proxy-autoconfig", resp.headers.get("Content-Type", ""))
+                    body = resp.read().decode("utf-8")
+                    self.assertIn("FindProxyForURL", body)
+
+                with urllib.request.urlopen(base + "/api/pac/info", timeout=5) as resp:
+                    info = json.loads(resp.read().decode())
+                    self.assertIn("/pac/proxy.pac", info["pac_url"])
+                    self.assertGreater(info["iran_domain_count"], 80)
+
+                r = urllib.request.Request(
+                    base + "/api/mode",
+                    data=json.dumps({"proxy_mode": "pac"}).encode(),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(r, timeout=5) as resp:
+                    res = json.loads(resp.read().decode())
+                    self.assertEqual(res["proxy_mode"], "pac")
+            finally:
+                app.shutdown()
+                srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == "__main__":
