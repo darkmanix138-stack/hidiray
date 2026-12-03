@@ -1,0 +1,74 @@
+name: Build & Release HidiRay
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Download & validate Iran geoip.dat and geosite.dat
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "data\assets" | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geoip.dat" -OutFile "data\assets\geoip.dat"
+          Invoke-WebRequest -Uri "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat" -OutFile "data\assets\geosite.dat"
+          python -c "from pathlib import Path; from backend.config_builder import scan_geodat_codes; gi = scan_geodat_codes(Path('data/assets/geoip.dat')); gs = scan_geodat_codes(Path('data/assets/geosite.dat')); assert 'IR' in gi and 'IR' in gs, f'Missing IR code: {len(gi)}, {len(gs)}'; print('Geo assets verified OK:', len(gi), len(gs))"
+
+      - name: Build standalone HidiRay.exe
+        shell: pwsh
+        run: python build_exe.py
+
+      - name: Build Windows Installer (HidiRay-Setup.exe)
+        shell: pwsh
+        run: |
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y
+          }
+          & $makensis "installer\HidiRay.nsi"
+          Get-Item "dist\HidiRay.exe", "dist\HidiRay-Setup.exe" | Format-Table Name, Length
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: HidiRay ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            ## 🚀 HidiRay ${{ github.ref_name }}
+
+            ### دانلود سریع (Windows 10/11 x64)
+            - **`HidiRay-Setup.exe`** *(پیشنهادی)* — نصاب کامل ویندوز همراه با فایل‌های تأییدشده `geoip.dat` و `geosite.dat` ایران + گزینه اجرای خودکار با ویندوز.
+            - **`HidiRay.exe`** — نسخه تک‌فایل پرتابل بدون نیاز به نصب.
+
+            ### ویژگی‌های کلیدی این نسخه
+            - بررسی خودکار بروزرسانی با بنر اطلاع‌رسانی در بالای برنامه
+            - گروه‌های اختصاصی کانفیگ (با نام و آیکون دلخواه، کاملاً جدا از کانفیگ‌های دستی و اشتراک‌ها)
+            - پشتیبانی گسترده از لینک‌های اشتراک (`Happ`, `V2Box`, `Shadowrocket`, `Outline ssconf`, `NekoBox`, `Karing`, `Clash/Mihomo`, `BPB Panel`, `SIP008`, `GitHub blob->raw`, `AnyTLS`)
+            - اصلاح پینگ `1 ms` در حالت TUN با دور زدن کارت شبکه فیزیکی (`IP_UNICAST_IF`)
+            - هاله درخشان و متحرک دور دکمه اتصال هنگام متصل بودن + تیک سبز اتصال روی Taskbar ویندوز
+            - تم سه‌بعدی **ونوم ۳D (`Venom 3D`)** (مجموع ۱۰ تم سه‌بعدی)
+            - پاک‌سازی خودکار هسته‌های سرگردان، Windows Job Object و انتخاب خودکار پورت آزاد برای جلوگیری از خطای `bind: address already in use`
+          files: |
+            dist/HidiRay-Setup.exe
+            dist/HidiRay.exe
