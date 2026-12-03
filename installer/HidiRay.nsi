@@ -44,7 +44,7 @@ Section "HidiRay App + Iran Geo Rules (Required)" SecMain
 
   ; Close any running HidiRay + its child core tree + any orphaned HidiRay xray/sing-box cores
   nsExec::ExecToLog 'taskkill /F /T /IM HidiRay.exe'
-  nsExec::ExecToLog 'powershell -NoProfile -WindowStyle Hidden -Command "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like \"*\\HidiRay\\data\\cores\\*\" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"'
+  nsExec::ExecToLog 'powershell -NoProfile -WindowStyle Hidden -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like \"*\\HidiRay\\data\\cores\\*\" } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
 
   File "..\dist\HidiRay.exe"
   File "..\data\hidiray.ico"
