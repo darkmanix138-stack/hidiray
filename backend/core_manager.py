@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import atexit
 import collections
+import ctypes
 import datetime
 import json
 import os
@@ -20,8 +21,199 @@ from backend.config_builder import (
     choose_core,
 )
 from backend.downloader import CoreDownloader
-from backend.paths import ASSETS_DIR, RUNTIME_DIR, ensure_dirs
+from backend.paths import ASSETS_DIR, CORES_DIR, RUNTIME_DIR, ensure_dirs
 from backend.sysproxy import clear_system_proxy, is_admin, set_system_proxy
+
+
+def _create_kill_on_close_job() -> int | None:
+    """Create a Windows Job Object with KILL_ON_JOB_CLOSE so xray/sing-box ALWAYS die if HidiRay exits or is force-killed."""
+    if os.name != "nt":
+        return None
+    try:
+        k32 = ctypes.windll.kernel32
+        k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+        k32.CreateJobObjectW.restype = ctypes.c_void_p
+        k32.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+        k32.SetInformationJobObject.restype = ctypes.c_int
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+
+        class _BasicLimitInfo(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", ctypes.c_uint32),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", ctypes.c_uint32),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", ctypes.c_uint32),
+                ("SchedulingClass", ctypes.c_uint32),
+            ]
+
+        class _IoCounters(ctypes.Structure):
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_uint64),
+                ("WriteOperationCount", ctypes.c_uint64),
+                ("OtherOperationCount", ctypes.c_uint64),
+                ("ReadTransferCount", ctypes.c_uint64),
+                ("WriteTransferCount", ctypes.c_uint64),
+                ("OtherTransferCount", ctypes.c_uint64),
+            ]
+
+        class _ExtendedLimitInfo(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _BasicLimitInfo),
+                ("IoInfo", _IoCounters),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        info = _ExtendedLimitInfo()
+        # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+        info.BasicLimitInformation.LimitFlags = 0x2000
+        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            k32.CloseHandle(job)
+            return None
+        return int(job)
+    except Exception:
+        return None
+
+
+def _assign_process_to_job(job_handle: int | None, proc: subprocess.Popen) -> bool:
+    if os.name != "nt" or not job_handle:
+        return False
+    try:
+        k32 = ctypes.windll.kernel32
+        k32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        k32.AssignProcessToJobObject.restype = ctypes.c_int
+        return bool(k32.AssignProcessToJobObject(ctypes.c_void_p(job_handle), ctypes.c_void_p(int(proc._handle))))
+    except Exception:
+        return False
+
+
+def cleanup_orphan_cores(cores_dir: Path | None = None, keep_pid: int | None = None) -> int:
+    """Terminate stale xray.exe / sing-box.exe processes left behind inside HidiRay's own cores folder."""
+    if os.name != "nt":
+        return 0
+    target_dir = (cores_dir or CORES_DIR).resolve()
+    target_dir_norm = str(target_dir).lower().rstrip("\\")
+    killed = 0
+    try:
+        k32 = ctypes.windll.kernel32
+        TH32CS_SNAPPROCESS = 0x00000002
+        PROCESS_TERMINATE = 0x0001
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+        class _PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", ctypes.c_uint32),
+                ("cntUsage", ctypes.c_uint32),
+                ("th32ProcessID", ctypes.c_uint32),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", ctypes.c_uint32),
+                ("cntThreads", ctypes.c_uint32),
+                ("th32ParentProcessID", ctypes.c_uint32),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", ctypes.c_uint32),
+                ("szExeFile", ctypes.c_wchar * 260),
+            ]
+
+        k32.CreateToolhelp32Snapshot.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+        k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        k32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+        k32.Process32FirstW.restype = ctypes.c_int
+        k32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+        k32.Process32NextW.restype = ctypes.c_int
+        k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        k32.OpenProcess.restype = ctypes.c_void_p
+        k32.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)]
+        k32.QueryFullProcessImageNameW.restype = ctypes.c_int
+        k32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        k32.TerminateProcess.restype = ctypes.c_int
+        k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+        snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snap or snap == ctypes.c_void_p(-1).value:
+            return 0
+        try:
+            pe = _PROCESSENTRY32W()
+            pe.dwSize = ctypes.sizeof(pe)
+            ok = k32.Process32FirstW(snap, ctypes.byref(pe))
+            while ok:
+                exe_name = (pe.szExeFile or "").lower()
+                pid = int(pe.th32ProcessID)
+                if exe_name in ("xray.exe", "sing-box.exe") and pid != keep_pid:
+                    h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, 0, pid)
+                    if h:
+                        try:
+                            buf = ctypes.create_unicode_buffer(1024)
+                            sz = ctypes.c_uint32(1024)
+                            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(sz)):
+                                proc_path = buf.value.lower()
+                                proc_parent = str(Path(proc_path).parent).lower().rstrip("\\")
+                                if proc_parent == target_dir_norm:
+                                    if k32.TerminateProcess(h, 1):
+                                        k32.WaitForSingleObject(h, 1200)
+                                        killed += 1
+                        finally:
+                            k32.CloseHandle(h)
+                ok = k32.Process32NextW(snap, ctypes.byref(pe))
+        finally:
+            k32.CloseHandle(snap)
+    except Exception:
+        pass
+    return killed
+
+
+def _is_port_free(port: int) -> bool:
+    """Strict Windows-safe check that 127.0.0.1:port is neither listening nor exclusively bound."""
+    if port <= 0 or port > 65535:
+        return False
+    # 1. Fast connect check: if anything accepts TCP on localhost:port, it's busy!
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.06)
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                return False
+    except OSError:
+        pass
+    # 2. Exclusive bind check (Windows SO_EXCLUSIVEADDRUSE = -5)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            s.bind(("127.0.0.1", port))
+            return True
+    except OSError:
+        return False
+
+
+def _pick_free_port(preferred: int, exclude: set[int] | None = None) -> int:
+    blocked = exclude or set()
+    candidates = [preferred] + [preferred + d for d in range(2, 60, 2)]
+    for cand in candidates:
+        if cand in blocked or cand <= 0 or cand > 65500:
+            continue
+        if _is_port_free(cand):
+            return cand
+    # Last resort: OS ephemeral port
+    for _ in range(10):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                p = int(s.getsockname()[1])
+                if p not in blocked:
+                    return p
+        except OSError:
+            continue
+    return preferred
 
 
 class CoreManager:
@@ -32,6 +224,7 @@ class CoreManager:
         self.downloader = downloader
         self._lock = threading.RLock()
         self._proc: subprocess.Popen | None = None
+        self._job_handle: int | None = _create_kill_on_close_job()
         self._stop_event = threading.Event()
         self._listeners: list[Callable[[str, dict[str, Any]], None]] = []
 
@@ -183,22 +376,35 @@ class CoreManager:
             if not exe_path:
                 raise RuntimeError(f"CORE_NOT_INSTALLED:{core}")
 
-            def _pick_free_port(preferred: int) -> int:
-                for cand in (preferred, 0):
-                    try:
-                        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                            s.bind(("127.0.0.1", cand))
-                            return int(s.getsockname()[1])
-                    except OSError:
-                        continue
-                return preferred
+            # 1. Clean up any orphaned xray.exe / sing-box.exe left behind in HidiRay's cores folder
+            #    (e.g. from an earlier crash, UAC switch, or installer overwrite).
+            cleaned = cleanup_orphan_cores(exe_path.parent)
+            if cleaned > 0:
+                self.log("INFO", f"Cleaned up {cleaned} stale background core process(es).", source="app")
+                time.sleep(0.28)
+
+            # 2. Ensure local SOCKS / HTTP ports are truly free (even if another VPN app like v2rayN holds 10808/10809)
+            req_socks = int(settings.get("socks_port", 10808))
+            req_http = int(settings.get("http_port", 10809))
+            self.active_socks_port = _pick_free_port(req_socks)
+            self.active_http_port = _pick_free_port(req_http, exclude={self.active_socks_port})
+            if self.active_socks_port != req_socks or self.active_http_port != req_http:
+                self.log(
+                    "WARNING",
+                    f"Ports {req_socks}/{req_http} were busy — switched automatically to {self.active_socks_port}/{self.active_http_port}.",
+                    source="app",
+                )
+            eff_settings = dict(settings)
+            eff_settings["socks_port"] = self.active_socks_port
+            eff_settings["http_port"] = self.active_http_port
 
             def _spawn_core(disable_geo: bool = False):
+                used_ports = {self.active_socks_port, self.active_http_port}
                 if core == "xray":
-                    self.active_api_port = _pick_free_port(10085)
+                    self.active_api_port = _pick_free_port(10085, exclude=used_ports)
                     doc = build_xray_config(
                         config,
-                        settings,
+                        eff_settings,
                         routing_rules=routing_rules,
                         xray_dir=exe_path.parent,
                         socks_port=self.active_socks_port,
@@ -209,10 +415,10 @@ class CoreManager:
                     cpath = RUNTIME_DIR / "active_xray.json"
                     command = [str(exe_path), "run", "-c", str(cpath)]
                 else:
-                    self.active_clash_port = _pick_free_port(9090)
+                    self.active_clash_port = _pick_free_port(9090, exclude=used_ports)
                     doc = build_singbox_config(
                         config,
-                        settings,
+                        eff_settings,
                         routing_rules=routing_rules,
                         auto_group=auto_group,
                         clash_api_port=self.active_clash_port,
@@ -232,7 +438,10 @@ class CoreManager:
                     env=env_map,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
-                dl = time.time() + 3.5
+                # Bind core process to Job Object so Windows auto-kills it if HidiRay exits/crashes
+                _assign_process_to_job(self._job_handle, p)
+
+                dl = time.time() + 4.0
                 ready = False
                 err_out = ""
                 while time.time() < dl:
@@ -246,7 +455,10 @@ class CoreManager:
                             break
                     except OSError:
                         time.sleep(0.12)
-                if not ready and p.poll() is not None and not err_out:
+                if ready:
+                    # Brief stability verification to catch immediate secondary-inbound bind errors
+                    time.sleep(0.15)
+                if p.poll() is not None and not err_out:
                     out_b = p.stdout.read() if p.stdout else b""
                     err_out = out_b.decode("utf-8", errors="replace").strip()
                 return p, doc, ready, err_out

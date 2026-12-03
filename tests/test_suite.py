@@ -613,10 +613,10 @@ class TestDatabaseAndServer(unittest.TestCase):
                     with urllib.request.urlopen(r, timeout=10) as resp:
                         return resp.status, json.loads(resp.read().decode())
 
-                # Bootstrap exposes version 1.2.0, groups, update
+                # Bootstrap exposes version 1.2.1, groups, update
                 st, boot = req("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                self.assertEqual(boot["version"], "1.2.0")
+                self.assertEqual(boot["version"], "1.2.1")
                 self.assertIn("groups", boot)
                 self.assertIn("update", boot)
 
@@ -673,6 +673,51 @@ class TestDatabaseAndServer(unittest.TestCase):
             p = srv_sock.getsockname()[1]
             ms = test_tcp_ping("127.0.0.1", p, timeout=2.0, tun_active=False)
             self.assertGreaterEqual(ms, 1)
+
+    def test_v7_port_conflict_autofallback_and_job_object(self):
+        from backend.core_manager import _create_kill_on_close_job, _is_port_free, _pick_free_port
+        from backend.server import HidiRayApp
+
+        # 1. Windows Job Object creates cleanly
+        job = _create_kill_on_close_job()
+        self.assertIsNotNone(job)
+
+        # 2. Occupy two consecutive ports and verify _is_port_free / _pick_free_port skips them cleanly
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s1, \
+             socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s2:
+            s1.bind(("127.0.0.1", 0))
+            s1.listen(1)
+            p1 = s1.getsockname()[1]
+            s2.bind(("127.0.0.1", 0))
+            s2.listen(1)
+            p2 = s2.getsockname()[1]
+            self.assertFalse(_is_port_free(p1))
+            self.assertFalse(_is_port_free(p2))
+            alt1 = _pick_free_port(p1)
+            alt2 = _pick_free_port(p2, exclude={alt1})
+            self.assertNotEqual(alt1, p1)
+            self.assertNotEqual(alt2, p2)
+            self.assertNotEqual(alt1, alt2)
+
+            # 3. End-to-end connect on occupied ports: Xray must auto-switch to free ports and connect!
+            with tempfile.TemporaryDirectory() as td:
+                db = Database(Path(td) / "busy.db")
+                app = HidiRayApp(db=db)
+                try:
+                    cores = app.downloader.get_status(app.db.get_settings())
+                    if cores["xray"]["installed"]:
+                        nodes = parse_content("vless://11111111-2222-3333-4444-555555555555@1.1.1.1:443?security=tls&sni=example.com#BusyTest")
+                        added = db.add_configs(nodes)
+                        db.update_settings({"socks_port": p1, "http_port": p2, "proxy_mode": "manual"})
+                        st = app.connect_action(config_id=added[0]["id"], auto_mode=False)
+                        self.assertEqual(st["status"], "connected")
+                        self.assertNotEqual(st["socks_port"], p1)
+                        self.assertNotEqual(st["http_port"], p2)
+                        with socket.create_connection(("127.0.0.1", st["http_port"]), timeout=2):
+                            pass
+                        app.disconnect_action()
+                finally:
+                    app.shutdown()
 
 
 if __name__ == "__main__":

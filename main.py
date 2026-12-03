@@ -43,8 +43,9 @@ import traceback
 import urllib.request
 import webbrowser
 
+from backend.core_manager import cleanup_orphan_cores
 from backend.database import Database
-from backend.paths import LOGS_DIR, RUNTIME_DIR, ensure_dirs
+from backend.paths import CORES_DIR, LOGS_DIR, RUNTIME_DIR, ensure_dirs
 from backend.server import HidiRayApp, start_server
 from backend.sysproxy import is_admin
 from backend.taskbar import TaskbarController, set_app_user_model_id
@@ -170,6 +171,10 @@ def main() -> None:
     if use_instance_lock:
         if not _handle_existing_instance(replace=args.replace):
             return
+        # Clean up any orphaned xray.exe / sing-box.exe left behind by a previous crashed or force-killed HidiRay
+        cleaned = cleanup_orphan_cores(CORES_DIR)
+        if cleaned:
+            _write_startup_log(f"Cleaned up {cleaned} orphaned background core process(es) on startup")
 
     db = Database(Path(args.db)) if args.db else Database()
     app = HidiRayApp(db=db)
