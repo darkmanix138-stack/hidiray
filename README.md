@@ -5,7 +5,7 @@
 **کلاینت پروکسی مدرن و سبک برای ویندوز و اندروید**
 
 [![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=for-the-badge&logo=windows)](https://github.com/darkmanix138-stack/hidiray/releases/latest)
-[![Android](https://img.shields.io/badge/Android-6.0%2B%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/darkmanix138-stack/hidiray/releases/latest)
+[![Android](https://img.shields.io/badge/Android-7.0%2B%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/darkmanix138-stack/hidiray/releases/latest)
 [![Cores](https://img.shields.io/badge/Cores-Xray--core%20%2B%20sing--box-10b981?style=for-the-badge)](#ویژگیهای-کلیدی)
 
 ### ⬇️ [دانلود آخرین نسخه ویندوز و اندروید](https://github.com/darkmanix138-stack/hidiray/releases/latest)

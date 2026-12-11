@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.hidiray.app"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 34
         versionCode = 200
         versionName = "2.0.0"

@@ -11,6 +11,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
+import go.Seq
 import kotlinx.coroutines.*
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
@@ -133,6 +134,7 @@ class HidiRayVpnService : VpnService() {
 
         try {
             val (geoDir, hasGeo) = copyGeoAssetsIfNeeded()
+            Seq.setContext(applicationContext)
             Libv2ray.initCoreEnv(geoDir.absolutePath, "")
 
             val builder = Builder()
