@@ -614,10 +614,10 @@ class TestDatabaseAndServer(unittest.TestCase):
                     with urllib.request.urlopen(r, timeout=10) as resp:
                         return resp.status, json.loads(resp.read().decode())
 
-                # Bootstrap exposes version 1.3.1, groups, update
+                # Bootstrap exposes version 2.0.0, groups, update
                 st, boot = req("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                self.assertEqual(boot["version"], "1.3.1")
+                self.assertEqual(boot["version"], "2.0.0")
                 self.assertIn("groups", boot)
                 self.assertIn("update", boot)
 

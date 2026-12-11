@@ -1,14 +1,14 @@
-# HidiRay — Modern Dual-Core Windows Proxy Client
+# HidiRay — Modern Dual-Core Proxy Client for Windows & Android
 
 <div align="center">
 
-**کلاینت پروکسی مدرن ویندوز — ترکیب سادگی Hiddify با قدرت v2rayN**
+**کلاینت پروکسی مدرن و سبک برای ویندوز و اندروید**
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?style=for-the-badge&logo=windows)](https://github.com/darkmanix138-stack/hidiray/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D6?style=for-the-badge&logo=windows)](https://github.com/darkmanix138-stack/hidiray/releases/latest)
+[![Android](https://img.shields.io/badge/Android-6.0%2B%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/darkmanix138-stack/hidiray/releases/latest)
 [![Cores](https://img.shields.io/badge/Cores-Xray--core%20%2B%20sing--box-10b981?style=for-the-badge)](#ویژگیهای-کلیدی)
-[![Languages](https://img.shields.io/badge/UI-فارسی%20(RTL)%20%7C%20English%20(LTR)-6366f1?style=for-the-badge)](#ویژگیهای-کلیدی)
 
-### ⬇️ [دانلود آخرین نسخه برای ویندوز (Releases)](https://github.com/darkmanix138-stack/hidiray/releases/latest)
+### ⬇️ [دانلود آخرین نسخه ویندوز و اندروید](https://github.com/darkmanix138-stack/hidiray/releases/latest)
 
 </div>
 
@@ -16,18 +16,18 @@
 
 ## معرفی
 
-**HidiRay** یک کلاینت دسکتاپ سریع و دوهسته‌ای (`Xray-core` + `sing-box`) برای ویندوز با رابط کاربری فارسی/انگلیسی و ۱۵ تم سه‌بعدی متحرک است.
+**HidiRay** یک کلاینت پروکسی سریع و سبک برای **ویندوز** و **اندروید** با موتور `Xray-core` و `sing-box`، رابط کاربری فارسی و انگلیسی و ۸ تم سه‌بعدی زنده و شفاف است.
 
 ## ویژگی‌های کلیدی
 
-- **موتور دوگانه هوشمند:** پشتیبانی همزمان از **Xray-core** و **sing-box** + دانلود خودکار هسته‌ها.
-- **۴ حالت اتصال:** `System Proxy`، **`PAC ایران`** (عبور مستقیم سایت‌های ایرانی بدون فیلترشکن)، `TUN (VPN)` و `Manual Port`.
-- **سبک و پرسرعت:** اجرای فوق‌سریع بدون استخراج موقت، کاهش مصرف رم و CPU + **حالت سبک (Lite Mode)**.
-- **مدیریت منظم کانفیگ‌ها و اشتراک‌ها:** جداسازی کامل اشتراک‌ها، کانفیگ‌های دستی و **گروه‌های اختصاصی دلخواه**.
+- **نسخه ویندوز و اندروید:** شامل نصاب فوق‌سریع ویندوز، نسخه پرتابل و ۳ نسخه اندروید برای گوشی‌های جدید، قدیمی و همگانی.
+- **موتور دوگانه هوشمند:** پشتیبانی از **Xray-core** و **sing-box** + مدیریت خودکار هسته‌ها.
+- **عبور هوشمند سایت‌های ایرانی:** حالت **PAC ایران** در ویندوز و مسیریابی خودکار سایت‌های ایرانی در اندروید بدون نیاز به قطع فیلترشکن.
+- **۸ تم کاملاً متمایز با پس‌زمینه سه‌بعدی شفاف:** سپر نیمه‌شب، ونوم، تونل نئون، نگهبان زمرد، غروب نئونی، کهکشان، امولد خالص و ابر روشن + دکمه اتصال با هاله چندلایه متحرک.
+- **دسترسی سریع به کانفیگ‌ها و اشتراک‌ها:** نوار دسترسی سریع، جداسازی کامل اشتراک‌ها، کانفیگ‌های دستی و گروه‌های اختصاصی.
 - **پشتیبانی گسترده از اشتراک‌ها:** `Hiddify`، `Happ`، `V2Box`، `Shadowrocket`، `Outline`، `v2rayNG/v2rayN`، `Clash/Mihomo`، `NekoBox`، `BPB Panel` و `Base64 / JSON`.
-- **بخش «بلاک و استثنا» (Bypass & Block):** استثنا کردن یا مسدودسازی سایت‌ها، IPها و برنامه‌های ویندوز (`.exe`).
-- **پینگ سریع TCP + بهترین سرور + تست سرعت:** رتبه‌بندی خودکار سریع‌ترین سرورها، تست سرعت دانلود/آپلود و بررسی IP خارجی با پرچم کشور.
-- **منوی کشویی و ۱۵ تم سه‌بعدی (از جمله ونوم ۳D، سپر نیمه‌شب، تونل نئون، ابر روشن، نگهبان زمرد و غروب نئونی):** دکمه اتصال با هاله متحرک، تیک سبز روی Taskbar، اجرا همراه با ویندوز و بررسی خودکار بروزرسانی.
+- **پینگ سریع TCP و انتخاب خودکار بهترین سرور:** تست همزمان سرورها، تست سرعت و نمایش IP خارجی با پرچم کشور.
+- **بلاک و استثنا:** استثنا کردن یا مسدودسازی سایت‌ها، IPها و برنامه‌های ویندوز.
 
 ## پروتکل‌های پشتیبانی‌شده
 
@@ -35,9 +35,16 @@
 
 ## دانلود و نصب
 
-از صفحه [Releases](https://github.com/darkmanix138-stack/hidiray/releases/latest) یکی از فایل‌های زیر را دانلود کنید:
-- **`HidiRay-Setup.exe`** *(پیشنهادی)* — نصاب کامل ویندوز
+از صفحه [Releases](https://github.com/darkmanix138-stack/hidiray/releases/latest) فایل متناسب با دستگاه خود را دانلود کنید:
+
+### ویندوز
+- **`HidiRay-Setup.exe`** — نصاب کامل ویندوز
 - **`HidiRay.exe`** — نسخه پرتابل بدون نیاز به نصب
+
+### اندروید
+- **`HidiRay-Android-New-arm64-v8a.apk`** — گوشی‌های جدید ۶۴ بیتی
+- **`HidiRay-Android-Old-armeabi-v7a.apk`** — گوشی‌های قدیمی ۳۲ بیتی
+- **`HidiRay-Android-Universal.apk`** — نسخه همگانی برای همه گوشی‌ها
 
 ---
 

@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build-windows:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -35,7 +35,7 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat" -OutFile "data\assets\geosite.dat"
           python -c "from pathlib import Path; from backend.config_builder import scan_geodat_codes; gi = scan_geodat_codes(Path('data/assets/geoip.dat')); gs = scan_geodat_codes(Path('data/assets/geosite.dat')); assert 'IR' in gi and 'IR' in gs, f'Missing IR code: {len(gi)}, {len(gs)}'; print('Geo assets verified OK:', len(gi), len(gs))"
 
-      - name: Build standalone HidiRay.exe
+      - name: Build Windows executables
         shell: pwsh
         run: python build_exe.py
 
@@ -49,6 +49,91 @@ jobs:
           & $makensis "installer\HidiRay.nsi"
           Get-Item "dist\HidiRay.exe", "dist\HidiRay-Setup.exe" | Format-Table Name, Length
 
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hidiray-windows
+          path: |
+            dist/HidiRay-Setup.exe
+            dist/HidiRay.exe
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Download Xray Android core (libv2ray.aar)
+        run: |
+          mkdir -p android/app/libs
+          curl -fSL "https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.2/libv2ray.aar" -o android/app/libs/libv2ray.aar
+          ls -lh android/app/libs/libv2ray.aar
+
+      - name: Download Iran geoip.dat and geosite.dat for Android
+        run: |
+          mkdir -p android/app/src/main/assets/geo
+          curl -fSL "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geoip.dat" -o android/app/src/main/assets/geo/geoip.dat
+          curl -fSL "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat" -o android/app/src/main/assets/geo/geosite.dat
+          ls -lh android/app/src/main/assets/geo/
+
+      - name: Generate Android release keystore (v1 + v2 signing)
+        run: |
+          keytool -genkeypair -v \
+            -keystore android/app/release.keystore \
+            -alias hidiray \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass hidiray2026 -keypass hidiray2026 \
+            -dname "CN=HidiRay,OU=DarkManix,O=HidiRay,C=IR"
+
+      - name: Build Android APKs (arm64-v8a, armeabi-v7a, Universal)
+        run: |
+          gradle -p android assembleRelease --no-daemon --stacktrace
+          mkdir -p release-apks
+          ls -lh android/app/build/outputs/apk/release/
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk release-apks/HidiRay-Android-New-arm64-v8a.apk
+          cp android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk release-apks/HidiRay-Android-Old-armeabi-v7a.apk
+          cp android/app/build/outputs/apk/release/app-universal-release.apk release-apks/HidiRay-Android-Universal.apk
+          ls -lh release-apks/
+
+      - name: Upload Android APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hidiray-android
+          path: |
+            release-apks/HidiRay-Android-New-arm64-v8a.apk
+            release-apks/HidiRay-Android-Old-armeabi-v7a.apk
+            release-apks/HidiRay-Android-Universal.apk
+
+  publish-release:
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Verify release files
+        run: |
+          ls -lh release-files/
+          test -f release-files/HidiRay-Setup.exe
+          test -f release-files/HidiRay.exe
+          test -f release-files/HidiRay-Android-New-arm64-v8a.apk
+          test -f release-files/HidiRay-Android-Old-armeabi-v7a.apk
+          test -f release-files/HidiRay-Android-Universal.apk
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -57,15 +142,24 @@ jobs:
           body: |
             ## 🚀 HidiRay ${{ github.ref_name }}
 
-            ### دانلود برای ویندوز (64-bit)
-            - **`HidiRay-Setup.exe`** *(پیشنهادی)* — نصاب کامل ویندوز
-            - **`HidiRay.exe`** — نسخه تک‌فایل پرتابل (بدون نیاز به نصب)
+            ### 💻 دانلود نسخه ویندوز
+            - **`HidiRay-Setup.exe`** — نصاب کامل و فوق‌سریع ویندوز *(پیشنهادی)*
+            - **`HidiRay.exe`** — نسخه پرتابل تک‌فایل بدون نیاز به نصب
 
-            ### امکانات این نسخه
-            - ۵ تم جدید با پس‌زمینه سه‌بعدی اختصاصی: **Midnight Shield**، **Neon Tunnel**، **Clean Cloud**، **Emerald Guard** و **Sunset VPN** (مجموع ۱۵ تم)
-            - منوی کناری کشویی، حالت **PAC ایران** (عبور مستقیم سایت‌های ایرانی بدون فیلترشکن)
-            - اجرای فوق‌سریع با مصرف پایین رم و CPU + **حالت سبک (Lite Mode)**
-            - بررسی خودکار بروزرسانی، گروه‌های اختصاصی کانفیگ و پشتیبانی گسترده از لینک‌های اشتراک
+            ### 📱 دانلود نسخه اندروید
+            - **`HidiRay-Android-New-arm64-v8a.apk`** — مخصوص گوشی‌های جدید و مدرن ۶۴ بیتی *(حجم کمتر)*
+            - **`HidiRay-Android-Old-armeabi-v7a.apk`** — مخصوص گوشی‌های قدیمی‌تر ۳۲ بیتی *(اندروید ۶ به بالا)*
+            - **`HidiRay-Android-Universal.apk`** — نسخه همگانی؛ مناسب برای کسانی که نمی‌دانند گوشیشان جدید است یا قدیمی *(روی همه گوشی‌ها نصب می‌شود)*
+
+            ### ✨ امکانات نسخه جدید
+            - انتشار رسمی نسخه **اندروید** با موتور Xray داخلی، عبور مستقیم سایت‌های ایرانی، پینگ گروهی و انتخاب خودکار بهترین سرور
+            - ۸ تم کاملاً متمایز و شفاف با پس‌زمینه سه‌بعدی زنده و واضح
+            - هاله انیمیشنی چندلایه و راکتوری دور دکمه اتصال هنگام برقراری ارتباط
+            - دسترسی سریع و یک‌کلیکه به لیست کانفیگ‌ها و اشتراک‌ها از نوار بالا و صفحه اصلی
+            - رابط کاربری تمیز و یکدست به همراه حالت PAC ایران و حالت سبک
           files: |
-            dist/HidiRay-Setup.exe
-            dist/HidiRay.exe
+            release-files/HidiRay-Setup.exe
+            release-files/HidiRay.exe
+            release-files/HidiRay-Android-New-arm64-v8a.apk
+            release-files/HidiRay-Android-Old-armeabi-v7a.apk
+            release-files/HidiRay-Android-Universal.apk

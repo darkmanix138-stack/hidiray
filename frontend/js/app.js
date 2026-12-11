@@ -2,29 +2,33 @@
 
 (function () {
   const THEME_LIST = [
-    { id: "dark", key: "themeDark", c1: "#047857", c2: "#6ee7b7", c3: "#10b981", glow: "rgba(16,185,129,0.58)" },
+    { id: "midnight", key: "themeMidnight", c1: "#0b1020", c2: "#60a5fa", c3: "#3b82f6", glow: "rgba(59,130,246,0.6)" },
     { id: "venom", key: "themeVenom", c1: "#090610", c2: "#f8fafc", c3: "#ff2e63", glow: "rgba(255,46,99,0.72)", isVenom: true },
-    { id: "cyber", key: "themeCyber", c1: "#d946ef", c2: "#67e8f9", c3: "#00e5ff", glow: "rgba(0,229,255,0.6)" },
-    { id: "matrix", key: "themeMatrix", c1: "#15803d", c2: "#bbf7d0", c3: "#22c55e", glow: "rgba(34,197,94,0.62)" },
+    { id: "neon", key: "themeNeon", c1: "#0a0a0f", c2: "#06b6d4", c3: "#a855f7", glow: "rgba(168,85,247,0.65)" },
+    { id: "emerald", key: "themeEmerald", c1: "#0c1512", c2: "#34d399", c3: "#10b981", glow: "rgba(16,185,129,0.6)" },
+    { id: "sunset", key: "themeSunset", c1: "#1a1114", c2: "#f97316", c3: "#ec4899", glow: "rgba(249,115,22,0.62)" },
     { id: "galaxy", key: "themeGalaxy", c1: "#f472b6", c2: "#c7d2fe", c3: "#818cf8", glow: "rgba(129,140,248,0.6)" },
-    { id: "ocean", key: "themeOcean", c1: "#0e7490", c2: "#a5f3fc", c3: "#06b6d4", glow: "rgba(6,182,212,0.6)" },
-    { id: "nord", key: "themeNord", c1: "#2563eb", c2: "#e0f2fe", c3: "#60a5fa", glow: "rgba(96,165,250,0.58)" },
-    { id: "sunset", key: "themeSunset", c1: "#fb7185", c2: "#fde68a", c3: "#fb923c", glow: "rgba(251,146,60,0.6)" },
     { id: "amoled", key: "themeAmoled", c1: "#000000", c2: "#2dd4bf", c3: "#0f172a", glow: "rgba(45,212,191,0.62)", isAmoled: true },
-    { id: "light", key: "themeLight", c1: "#059669", c2: "#ffffff", c3: "#bae6fd", glow: "rgba(5,150,105,0.45)", isLight: true },
-    { id: "midnight", key: "themeMidnight", c1: "#0b1020", c2: "#60a5fa", c3: "#3b82f6", glow: "rgba(59,130,246,0.58)" },
-    { id: "neon", key: "themeNeon", c1: "#0a0a0f", c2: "#06b6d4", c3: "#a855f7", glow: "rgba(168,85,247,0.62)" },
-    { id: "cloud", key: "themeCloud", c1: "#2563eb", c2: "#ffffff", c3: "#0ea5e9", glow: "rgba(37,99,235,0.45)", isLight: true },
-    { id: "emerald", key: "themeEmerald", c1: "#0c1512", c2: "#34d399", c3: "#10b981", glow: "rgba(16,185,129,0.58)" },
-    { id: "sunset_vpn", key: "themeSunsetVpn", c1: "#1a1114", c2: "#f97316", c3: "#ec4899", glow: "rgba(249,115,22,0.58)" },
+    { id: "cloud", key: "themeCloud", c1: "#2563eb", c2: "#ffffff", c3: "#0ea5e9", glow: "rgba(37,99,235,0.48)", isLight: true },
   ];
+
+  // Auto-migrate legacy duplicate theme IDs cleanly
+  const THEME_ALIAS = {
+    dark: "emerald",
+    matrix: "emerald",
+    cyber: "neon",
+    ocean: "midnight",
+    nord: "midnight",
+    light: "cloud",
+    sunset_vpn: "sunset",
+  };
 
   const S = {
     view: "home",
-    version: "1.3.1",
+    version: "2.0.0",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "1.3.1", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "2.0.0", download_url: "", release_url: "" },
     updateDismissed: false,
     checkingUpdate: false,
     state: { status: "disconnected", proxy_mode: "system", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },
@@ -268,7 +272,7 @@
     if (!banner || !msg) return;
     const info = S.updateInfo || {};
     if (info.has_update && !S.updateDismissed) {
-      msg.textContent = `🚀 ${window.t("updateAvailable")}: v${info.latest_version} (v${info.current_version || S.version})`;
+      msg.textContent = `🚀 ${window.t("updateAvailable")}: v${info.latest_version}`;
       banner.classList.remove("hidden");
     } else {
       banner.classList.add("hidden");
@@ -289,7 +293,7 @@
       } else if (info.error) {
         if (manual) window.toast(window.t("updateCheckFailed"), "warn", 4000);
       } else if (manual) {
-        window.toast(`✓ ${window.t("upToDate")} (v${info.current_version || S.version})`);
+        window.toast(`✓ ${window.t("upToDate")} • v${info.current_version || S.version}`);
       }
     } catch {
       if (manual) window.toast(window.t("updateCheckFailed"), "warn", 4000);
@@ -339,7 +343,8 @@
      ------------------------------------------------------------------ */
 
   function applyTheme(theme) {
-    const tm = THEME_LIST.find((t) => t.id === theme) || THEME_LIST[0];
+    const resolved = THEME_ALIAS[theme] || theme;
+    const tm = THEME_LIST.find((t) => t.id === resolved) || THEME_LIST[0];
     const valid = tm.id;
     document.documentElement.setAttribute("data-theme", valid);
     if (window.BG3D) window.BG3D.setTheme(valid);
@@ -398,8 +403,14 @@
   }
 
   function updateChromeStatus() {
-    document.getElementById("badgeSubs").textContent = S.subscriptions.length;
-    document.getElementById("badgeConfigs").textContent = S.configs.filter((c) => !c.sub_id).length;
+    const subCnt = S.subscriptions.length;
+    const cfgCnt = S.configs.length;
+    document.getElementById("badgeSubs").textContent = subCnt;
+    document.getElementById("badgeConfigs").textContent = cfgCnt;
+    const qSubs = document.getElementById("qBadgeSubs");
+    if (qSubs) qSubs.textContent = subCnt;
+    const qCfgs = document.getElementById("qBadgeConfigs");
+    if (qCfgs) qCfgs.textContent = cfgCnt;
     const bypassBadge = document.getElementById("badgeBypass");
     if (bypassBadge) {
       const bypassCount = S.routing_rules.filter((r) => r.enabled && (r.action === "direct" || r.action === "block")).length;
@@ -452,6 +463,12 @@
     document.querySelectorAll("#navList .nav-item").forEach((btn) => {
       btn.onclick = () => {
         switchView(btn.getAttribute("data-view"));
+        closeDrawer();
+      };
+    });
+    document.querySelectorAll("#topbarQuickNav .qnav-btn").forEach((btn) => {
+      btn.onclick = () => {
+        switchView(btn.getAttribute("data-qview"));
         closeDrawer();
       };
     });
@@ -572,6 +589,9 @@
     document.querySelectorAll("#navList .nav-item").forEach((b) => {
       b.classList.toggle("active", b.getAttribute("data-view") === view);
     });
+    document.querySelectorAll("#topbarQuickNav .qnav-btn").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-qview") === view);
+    });
     updatePageTitle();
     renderCurrentView();
   }
@@ -685,7 +705,7 @@
       if (res.found && res.best) {
         if (res.state) S.state = res.state;
         await refreshLists();
-        window.toast(`🏆 ${window.Flags.stripFlagEmoji(res.best.name)} (${res.delay} ms)`);
+        window.toast(`🏆 ${window.Flags.stripFlagEmoji(res.best.name)} • ${res.delay} ms`);
       } else {
         window.toast(window.t("noReachableServer"), "warn", 4000);
       }
@@ -707,9 +727,13 @@
       : S.configs.filter((c) => !c.sub_id && !c.group_id)
     ).slice();
     const ranked = pool
-      .filter((c) => Number(c.tcp_ping) > 0)
-      .sort((a, b) => Number(a.tcp_ping) - Number(b.tcp_ping))
-      .slice(0, 4);
+      .slice()
+      .sort((a, b) => {
+        const pa = Number(a.tcp_ping) > 0 ? Number(a.tcp_ping) : 999999;
+        const pb = Number(b.tcp_ping) > 0 ? Number(b.tcp_ping) : 999999;
+        return pa - pb;
+      })
+      .slice(0, 5);
     const activeId = S.state.status === "connected" ? S.state.active_config_id : null;
 
     const listHtml = ranked.length
@@ -889,14 +913,14 @@
 
     const singleManualCount = S.configs.filter((c) => !c.sub_id && !c.group_id).length;
     const sourceChips = [
-      `<button class="source-chip ${!activeSubId && !activeGroupId ? "active" : ""}" data-src="single">${window.t("sourceAll")} (${singleManualCount})</button>`,
+      `<button class="source-chip ${!activeSubId && !activeGroupId ? "active" : ""}" data-src="single">${window.t("sourceAll")}<span class="chip-count">${singleManualCount}</span></button>`,
       ...S.groups.map((grp) => {
         const cnt = S.configs.filter((c) => !c.sub_id && c.group_id === grp.id).length;
-        return `<button class="source-chip ${activeGroupId === grp.id ? "active" : ""}" data-src="grp:${grp.id}">${window.FMT.esc(grp.icon || "📁")} ${window.FMT.esc(grp.name)} (${cnt})</button>`;
+        return `<button class="source-chip ${activeGroupId === grp.id ? "active" : ""}" data-src="grp:${grp.id}">${window.FMT.esc(grp.icon || "📁")} ${window.FMT.esc(grp.name)}<span class="chip-count">${cnt}</span></button>`;
       }),
       ...S.subscriptions.map(
         (sub) =>
-          `<button class="source-chip ${activeSubId === sub.id ? "active" : ""}" data-src="sub:${sub.id}">${window.FMT.esc(sub.name)} (${sub.node_count})</button>`
+          `<button class="source-chip ${activeSubId === sub.id ? "active" : ""}" data-src="sub:${sub.id}">${window.FMT.esc(sub.name)}<span class="chip-count">${sub.node_count}</span></button>`
       ),
     ].join("");
 
@@ -944,13 +968,25 @@
               </label>` : ""}
           </div>
 
-          <!-- Power Connect Button + External IP Check Side-by-Side -->
+          <!-- Power Connect Button + Multi-Layer Energy Shield + External IP -->
           <div class="hero-connect-row">
-            <div class="power-wrap" style="margin:6px 0">
-              <button class="power-btn ${st}" id="btnPower" aria-label="${powerLabel}">
-                ${window.ICONS.power}
-                <span class="power-label">${powerLabel}</span>
-              </button>
+            <div class="power-wrap" style="margin:4px 0">
+              <div class="power-stage ${isConn ? "is-connected" : ""}">
+                <div class="power-fx" aria-hidden="true">
+                  <div class="fx-wave w1"></div>
+                  <div class="fx-wave w2"></div>
+                  <div class="fx-ring-outer"></div>
+                  <div class="fx-ring-inner"></div>
+                  <div class="fx-orbit-track">
+                    <span class="fx-spark s1"></span>
+                    <span class="fx-spark s2"></span>
+                  </div>
+                </div>
+                <button class="power-btn ${st}" id="btnPower" aria-label="${powerLabel}">
+                  ${window.ICONS.power}
+                  <span class="power-label">${powerLabel}</span>
+                </button>
+              </div>
               <div class="hero-timer" id="heroTimer">${isConn ? window.FMT.duration(S.state.uptime) : "00:00:00"}</div>
               ${S.state.last_error && st === "error" ? `<div style="margin-top:6px;font-size:12px;color:var(--danger);text-align:center;max-width:260px">${window.FMT.esc(window.FMT.translateError(S.state.last_error))}</div>` : ""}
             </div>
@@ -1546,17 +1582,17 @@
 
     // Strictly separate tabs: Manual Configs + User-Created Custom Groups + Subscriptions + New Group button
     const tabsHtml = `
-      <button class="group-tab single-tab ${!activeSubId && !activeGroupId ? "active" : ""}" data-gtab="single">⚡ ${window.t("tabSingle")} (${singleCount})</button>
+      <button class="group-tab single-tab ${!activeSubId && !activeGroupId ? "active" : ""}" data-gtab="single">⚡ ${window.t("tabSingle")}<span class="chip-count">${singleCount}</span></button>
       ${S.groups
         .map((g) => {
           const cnt = S.configs.filter((c) => !c.sub_id && c.group_id === g.id).length;
-          return `<button class="group-tab custom-grp-tab ${activeGroupId === g.id ? "active" : ""}" data-gtab="grp:${g.id}">${window.FMT.esc(g.icon || "📁")} ${window.FMT.esc(g.name)} (${cnt})</button>`;
+          return `<button class="group-tab custom-grp-tab ${activeGroupId === g.id ? "active" : ""}" data-gtab="grp:${g.id}">${window.FMT.esc(g.icon || "📁")} ${window.FMT.esc(g.name)}<span class="chip-count">${cnt}</span></button>`;
         })
         .join("")}
       ${S.subscriptions
         .map((s) => {
           const cnt = S.configs.filter((c) => c.sub_id === s.id).length;
-          return `<button class="group-tab ${activeSubId === s.id ? "active" : ""}" data-gtab="sub:${s.id}">📦 ${window.FMT.esc(s.name)} (${cnt})</button>`;
+          return `<button class="group-tab ${activeSubId === s.id ? "active" : ""}" data-gtab="sub:${s.id}">📦 ${window.FMT.esc(s.name)}<span class="chip-count">${cnt}</span></button>`;
         })
         .join("")}
       <button class="group-tab group-tab-add" id="btnNewConfigGroup">${window.t("addGroupBtn")}</button>
@@ -2562,7 +2598,7 @@
           <div class="setting-row">
             <div><div class="setting-label">${window.t("setLanguage")}</div></div>
             <select id="stLang" class="select setting-control">
-              <option value="fa" ${st.language === "fa" ? "selected" : ""}>فارسی (Persian)</option>
+              <option value="fa" ${st.language === "fa" ? "selected" : ""}>فارسی</option>
               <option value="en" ${st.language === "en" ? "selected" : ""}>English</option>
             </select>
           </div>
@@ -2733,7 +2769,7 @@
           <div class="about-left">
             <div class="about-title">✨ ${window.t("secAbout")}</div>
             <div class="about-meta">
-              <span>${window.t("aboutCreatorLabel")}: <strong class="about-author ltr">${window.FMT.esc(S.author)} (darkmanix138-stack)</strong></span>
+              <span>${window.t("aboutCreatorLabel")}: <strong class="about-author ltr">${window.FMT.esc(S.author)}</strong></span>
               <span class="badge proto-vless ltr">v${window.FMT.esc(S.version)}</span>
               ${S.updateInfo && S.updateInfo.has_update
                 ? `<span class="badge proto-trojan ltr">🚀 v${window.FMT.esc(S.updateInfo.latest_version)}</span>`

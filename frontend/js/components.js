@@ -208,7 +208,7 @@ window.Modals = {
           ` : `
             <label class="form-label" style="display:flex;align-items:center;gap:8px;cursor:pointer">
               <input type="checkbox" id="smartAutoSub" checked />
-              <span>${window.currentLang === "fa" ? "تشخیص خودکار لینک اشتراک (URL)" : "Auto-detect Subscription URL"}</span>
+              <span>${window.currentLang === "fa" ? "تشخیص خودکار لینک اشتراک" : "Auto-detect Subscription URL"}</span>
             </label>
           `}
           <div style="display:flex;gap:6px">
@@ -261,7 +261,7 @@ window.Modals = {
         const res = await window.API.post("/api/configs/import", payload);
         window.Modal.close();
         if (res.type === "subscription") {
-          window.toast(`${window.t("toastImportedSubs")}: ${res.subscription.name} (${res.nodes_count})`);
+          window.toast(`${window.t("toastImportedSubs")}: ${res.subscription.name} — ${res.nodes_count}`);
         } else {
           window.toast(`${res.count} ${window.t("toastImportedCfgs")}`);
         }
@@ -354,7 +354,7 @@ window.Modals = {
           window.toast(window.t("settingsSaved"));
         } else {
           const res = await window.API.post("/api/subscriptions", payload);
-          window.toast(`${window.t("toastImportedSubs")}: ${res.subscription.name} (${res.nodes_count})`);
+          window.toast(`${window.t("toastImportedSubs")}: ${res.subscription.name} — ${res.nodes_count}`);
         }
         window.Modal.close();
         if (onDone) await onDone();
@@ -530,7 +530,7 @@ window.Modals = {
 
         <div id="edPaneJson" style="display:${defaultTab === "json" ? "block" : "none"}">
           <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px">
-            ${window.currentLang === "fa" ? "می‌توانید Outbound خام Xray یا sing-box را مستقیماً به صورت JSON وارد یا ویرایش کنید (اختیاری):" : "Optionally provide a raw Xray or sing-box Outbound JSON object:"}
+            ${window.currentLang === "fa" ? "می‌توانید Outbound خام Xray یا sing-box را مستقیماً به صورت JSON وارد یا ویرایش کنید:" : "Optionally provide a raw Xray or sing-box Outbound JSON object:"}
           </div>
           <textarea id="cfRawJson" class="textarea mono" rows="13" placeholder="{ ... }">${c.raw_outbound ? window.FMT.esc(JSON.stringify(c.raw_outbound, null, 2)) : ""}</textarea>
         </div>

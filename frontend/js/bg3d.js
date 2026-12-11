@@ -261,16 +261,11 @@
         case "neon":       this._sceneNeon(ctx);      break;
         case "cloud":      this._sceneCloud(ctx);     break;
         case "emerald":    this._sceneEmerald(ctx);   break;
+        case "sunset":
         case "sunset_vpn": this._sceneSunsetVpn(ctx); break;
-        case "cyber":      this._sceneCyber(ctx);     break;
-        case "matrix":     this._sceneMatrix(ctx);    break;
         case "galaxy":     this._sceneGalaxy(ctx);    break;
-        case "ocean":      this._sceneOcean(ctx);     break;
-        case "nord":       this._sceneNord(ctx);      break;
-        case "sunset":     this._sceneSunset(ctx);    break;
         case "amoled":     this._sceneAmoled(ctx);    break;
-        case "light":      this._sceneLight(ctx);     break;
-        default:           this._sceneDark(ctx);      break;
+        default:           this._sceneMidnight(ctx);  break;
       }
     }
 

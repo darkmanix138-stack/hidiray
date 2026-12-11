@@ -26,3 +26,13 @@ data/*.db-shm
 Thumbs.db
 .vscode/
 .idea/
+
+# Android build outputs, downloaded Xray AAR, signing keystore & geo assets
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/libs/*.aar
+android/app/libs/*.jar
+android/app/release.keystore
+android/app/src/main/assets/geo/
