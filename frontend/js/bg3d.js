@@ -256,16 +256,21 @@
       ctx.clearRect(0, 0, this.w, this.h);
 
       switch (this.theme) {
-        case "venom":  this._sceneVenom(ctx);  break;
-        case "cyber":  this._sceneCyber(ctx);  break;
-        case "matrix": this._sceneMatrix(ctx); break;
-        case "galaxy": this._sceneGalaxy(ctx); break;
-        case "ocean":  this._sceneOcean(ctx);  break;
-        case "nord":   this._sceneNord(ctx);   break;
-        case "sunset": this._sceneSunset(ctx); break;
-        case "amoled": this._sceneAmoled(ctx); break;
-        case "light":  this._sceneLight(ctx);  break;
-        default:       this._sceneDark(ctx);   break;
+        case "venom":      this._sceneVenom(ctx);     break;
+        case "midnight":   this._sceneMidnight(ctx);  break;
+        case "neon":       this._sceneNeon(ctx);      break;
+        case "cloud":      this._sceneCloud(ctx);     break;
+        case "emerald":    this._sceneEmerald(ctx);   break;
+        case "sunset_vpn": this._sceneSunsetVpn(ctx); break;
+        case "cyber":      this._sceneCyber(ctx);     break;
+        case "matrix":     this._sceneMatrix(ctx);    break;
+        case "galaxy":     this._sceneGalaxy(ctx);    break;
+        case "ocean":      this._sceneOcean(ctx);     break;
+        case "nord":       this._sceneNord(ctx);      break;
+        case "sunset":     this._sceneSunset(ctx);    break;
+        case "amoled":     this._sceneAmoled(ctx);    break;
+        case "light":      this._sceneLight(ctx);     break;
+        default:           this._sceneDark(ctx);      break;
       }
     }
 
@@ -968,6 +973,223 @@
           : `rgba(244, 63, 94, ${(sc * 0.72).toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(px, py, Math.max(1, s.r * sc * 1.45), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    /* 11. MIDNIGHT SHIELD (#0B1020 / #3B82F6 / #6366F1): 3D Cobalt Shield Dome + Radar Rings */
+    _sceneMidnight(ctx) {
+      const cx = this.w * 0.5 + this.mx * 36;
+      const cy = this.h * 0.5 + this.my * 24;
+      const R = Math.min(this.w, this.h) * 0.36;
+
+      const glow = ctx.createRadialGradient(cx, cy, R * 0.08, cx, cy, R * 1.65);
+      glow.addColorStop(0, "rgba(59, 130, 246, 0.22)");
+      glow.addColorStop(0.5, "rgba(99, 102, 241, 0.11)");
+      glow.addColorStop(1, "transparent");
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      // 3 Tilted rotating shield rings
+      for (let r = 0; r < 3; r++) {
+        const ringR = R * (0.65 + r * 0.28);
+        const ax = 0.55 + r * 0.48 + this.my * 0.3;
+        const ay = this.t * (0.28 + r * 0.12) * (r % 2 ? -1 : 1) + this.mx * 0.4;
+        const steps = 42;
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const a = (i / steps) * Math.PI * 2;
+          const [rx, ry, rz] = this._rot3D(Math.cos(a) * ringR, Math.sin(a) * ringR, 0, ax, ay);
+          const [px, py] = this._proj(rx, ry, rz + 180, 560, cx, cy);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = r === 1 ? "rgba(99, 102, 241, 0.34)" : "rgba(59, 130, 246, 0.32)";
+        ctx.lineWidth = r === 0 ? 1.8 : 1.15;
+        ctx.stroke();
+      }
+
+      // Floating cobalt polyhedra
+      for (const sh of this.shapes.slice(0, 8)) {
+        this._drawPoly(ctx, sh, sh.kind === 0 ? "octa" : "cube", "rgba(96, 165, 250, 0.34)", "rgba(59, 130, 246, 0.07)", "rgba(147, 197, 253, 0.5)");
+      }
+
+      // Crisp royal-blue starfield
+      for (const s of this.particles.slice(0, 65)) {
+        const [px, py, sc] = this._proj(s.x - this.mx * 35, s.y - this.my * 25, s.z + 200, 520, cx, cy);
+        const tw = 0.25 + 0.3 * Math.sin(this.t * 2.1 + s.phase);
+        ctx.fillStyle = s.hue > 0.5
+          ? `rgba(96, 165, 250, ${(tw * sc).toFixed(2)})`
+          : `rgba(129, 140, 248, ${(tw * sc).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(0.9, s.r * sc), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    /* 12. NEON TUNNEL (#0A0A0F / #A855F7 / #06B6D4): 3D Infinite Perspective Neon Tunnel */
+    _sceneNeon(ctx) {
+      const cx = this.w * 0.5 + this.mx * 65;
+      const cy = this.h * 0.5 + this.my * 45;
+      const maxR = Math.min(this.w, this.h) * 0.44;
+
+      const core = ctx.createRadialGradient(cx, cy, 10, cx, cy, maxR * 1.45);
+      core.addColorStop(0, "rgba(168, 85, 247, 0.24)");
+      core.addColorStop(0.5, "rgba(6, 182, 212, 0.12)");
+      core.addColorStop(1, "transparent");
+      ctx.fillStyle = core;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      // 14 rushing perspective octagonal tunnel gates
+      const ringCount = 14;
+      const sides = 8;
+      for (let k = 0; k < ringCount; k++) {
+        const z = ((k * 75 - (this.t * 95)) % (ringCount * 75) + ringCount * 75) % (ringCount * 75) + 45;
+        const depth = 1 - z / (ringCount * 75 + 45);
+        const rot = this.t * 0.22 + k * 0.11;
+        ctx.beginPath();
+        for (let s = 0; s <= sides; s++) {
+          const a = (s / sides) * Math.PI * 2 + rot;
+          const [px, py] = this._proj(Math.cos(a) * maxR, Math.sin(a) * maxR, z, 420, cx, cy);
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = k % 2 === 0
+          ? `rgba(168, 85, 247, ${(0.08 + depth * 0.46).toFixed(3)})`
+          : `rgba(6, 182, 212, ${(0.08 + depth * 0.44).toFixed(3)})`;
+        ctx.lineWidth = 0.9 + depth * 1.6;
+        ctx.stroke();
+      }
+
+      // High-speed neon warp particles flying out of tunnel
+      for (const s of this.particles.slice(0, 70)) {
+        s.z -= 2.4 * s.speed;
+        if (s.z < 35) s.z = 920;
+        const [px, py, sc] = this._proj(s.x * 0.75, s.y * 0.75, s.z, 460, cx, cy);
+        ctx.fillStyle = s.hue > 0.5
+          ? `rgba(168, 85, 247, ${(sc * 0.72).toFixed(2)})`
+          : `rgba(34, 211, 238, ${(sc * 0.72).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1, s.r * sc * 1.3), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    /* 13. CLEAN CLOUD (#F8FAFC / #2563EB / #0EA5E9): Airy Light 3D Sky Orbs & Breezy Ribbons */
+    _sceneCloud(ctx) {
+      const cx = this.w * 0.5;
+      const cy = this.h * 0.5;
+
+      // Soft azure ambient light clouds
+      for (let i = 0; i < 4; i++) {
+        const ox = this.w * (0.2 + i * 0.22) + Math.sin(this.t * 0.35 + i * 1.7) * 55 - this.mx * 24;
+        const oy = this.h * (0.24 + (i % 2) * 0.48) + Math.cos(this.t * 0.3 + i * 1.3) * 35 - this.my * 18;
+        const rad = Math.min(this.w, this.h) * (0.28 + (i % 2) * 0.08);
+        const g = ctx.createRadialGradient(ox, oy, 8, ox, oy, rad);
+        g.addColorStop(0, i % 2 === 0 ? "rgba(37, 99, 235, 0.11)" : "rgba(14, 165, 233, 0.12)");
+        g.addColorStop(1, "transparent");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, this.w, this.h);
+      }
+
+      // Soft floating translucent cobalt wireframe crystals
+      for (const sh of this.shapes.slice(0, 9)) {
+        this._drawPoly(ctx, sh, "octa", "rgba(37, 99, 235, 0.22)", "rgba(14, 165, 233, 0.06)", "rgba(37, 99, 235, 0.35)");
+      }
+
+      // Gentle flowing sky-blue horizon curves
+      for (let w = 0; w < 3; w++) {
+        ctx.beginPath();
+        const baseY = this.h * (0.68 + w * 0.1);
+        for (let x = 0; x <= this.w; x += 28) {
+          const y = baseY + Math.sin(x * 0.0055 + this.t * 0.8 + w * 1.4) * 18 + this.my * 12;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = w === 1 ? "rgba(14, 165, 233, 0.22)" : "rgba(37, 99, 235, 0.16)";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+    }
+
+    /* 14. EMERALD GUARD (#0C1512 / #10B981 / #34D399): 3D Emerald Shield Hex Grid & Jade Prisms */
+    _sceneEmerald(ctx) {
+      const cx = this.w * 0.5 + this.mx * 32;
+      const cy = this.h * 0.5 + this.my * 22;
+      const R = Math.min(this.w, this.h) * 0.38;
+
+      const aura = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 1.55);
+      aura.addColorStop(0, "rgba(16, 185, 129, 0.21)");
+      aura.addColorStop(0.55, "rgba(5, 150, 105, 0.09)");
+      aura.addColorStop(1, "transparent");
+      ctx.fillStyle = aura;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      // Rotating 3D nested emerald shield hexagons
+      for (let layer = 0; layer < 4; layer++) {
+        const rad = R * (0.42 + layer * 0.22);
+        const rot = this.t * (0.24 - layer * 0.04) * (layer % 2 ? -1 : 1);
+        const tilt = 0.4 + this.my * 0.28;
+        ctx.beginPath();
+        for (let i = 0; i <= 6; i++) {
+          const a = (i / 6) * Math.PI * 2 + rot;
+          const [rx, ry, rz] = this._rot3D(Math.cos(a) * rad, Math.sin(a) * rad, layer * 24 - 36, tilt, this.mx * 0.35);
+          const [px, py] = this._proj(rx, ry, rz + 180, 560, cx, cy);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = layer % 2 === 0 ? "rgba(16, 185, 129, 0.38)" : "rgba(52, 211, 153, 0.28)";
+        ctx.lineWidth = layer === 0 ? 1.8 : 1.15;
+        ctx.stroke();
+      }
+
+      for (const sh of this.shapes.slice(0, 9)) {
+        this._drawPoly(ctx, sh, "pyramid", "rgba(52, 211, 153, 0.34)", "rgba(16, 185, 129, 0.08)", "rgba(209, 250, 229, 0.5)");
+      }
+    }
+
+    /* 15. SUNSET VPN (#1A1114 / #F97316 / #EC4899): Glowing 3D Sunset Orb + Warm Perspective Waves */
+    _sceneSunsetVpn(ctx) {
+      const cx = this.w * 0.5 + this.mx * 28;
+      const sunY = this.h * 0.34 + this.my * 18;
+      const sunR = Math.min(this.w, this.h) * 0.2;
+
+      // Glowing sunset sun gradient
+      const sun = ctx.createRadialGradient(cx, sunY, sunR * 0.1, cx, sunY, sunR * 2.2);
+      sun.addColorStop(0, "rgba(249, 115, 22, 0.34)");
+      sun.addColorStop(0.42, "rgba(236, 72, 153, 0.18)");
+      sun.addColorStop(1, "transparent");
+      ctx.fillStyle = sun;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      // Perspective synth-horizon wave grid
+      const rows = 9;
+      for (let r = 0; r < rows; r++) {
+        const z = 90 + r * 85 - ((this.t * 40) % 85);
+        const alpha = Math.max(0.06, 0.38 - r * 0.036);
+        ctx.beginPath();
+        for (let x = -680; x <= 680; x += 68) {
+          const waveY = 175 + Math.sin(x * 0.01 + this.t * 1.3 + r * 0.5) * 14;
+          const [px, py] = this._proj(x - this.mx * 55, waveY, z, 460, cx, this.h * 0.52);
+          if (x === -680) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = r % 2 === 0
+          ? `rgba(249, 115, 22, ${alpha.toFixed(2)})`
+          : `rgba(236, 72, 153, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+
+      // Floating warm sunset embers
+      for (const s of this.particles.slice(0, 65)) {
+        const yOff = ((s.y - this.t * 28 * s.speed + 480) % 960) - 480;
+        const [px, py, sc] = this._proj(s.x - this.mx * 40, yOff, s.z + 150, 520, cx, this.h * 0.5);
+        ctx.fillStyle = s.hue > 0.5
+          ? `rgba(249, 115, 22, ${(sc * 0.68).toFixed(2)})`
+          : `rgba(236, 72, 153, ${(sc * 0.65).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1, s.r * sc * 1.25), 0, Math.PI * 2);
         ctx.fill();
       }
     }

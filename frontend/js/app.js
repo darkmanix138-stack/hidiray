@@ -12,14 +12,19 @@
     { id: "sunset", key: "themeSunset", c1: "#fb7185", c2: "#fde68a", c3: "#fb923c", glow: "rgba(251,146,60,0.6)" },
     { id: "amoled", key: "themeAmoled", c1: "#000000", c2: "#2dd4bf", c3: "#0f172a", glow: "rgba(45,212,191,0.62)", isAmoled: true },
     { id: "light", key: "themeLight", c1: "#059669", c2: "#ffffff", c3: "#bae6fd", glow: "rgba(5,150,105,0.45)", isLight: true },
+    { id: "midnight", key: "themeMidnight", c1: "#0b1020", c2: "#60a5fa", c3: "#3b82f6", glow: "rgba(59,130,246,0.58)" },
+    { id: "neon", key: "themeNeon", c1: "#0a0a0f", c2: "#06b6d4", c3: "#a855f7", glow: "rgba(168,85,247,0.62)" },
+    { id: "cloud", key: "themeCloud", c1: "#2563eb", c2: "#ffffff", c3: "#0ea5e9", glow: "rgba(37,99,235,0.45)", isLight: true },
+    { id: "emerald", key: "themeEmerald", c1: "#0c1512", c2: "#34d399", c3: "#10b981", glow: "rgba(16,185,129,0.58)" },
+    { id: "sunset_vpn", key: "themeSunsetVpn", c1: "#1a1114", c2: "#f97316", c3: "#ec4899", glow: "rgba(249,115,22,0.58)" },
   ];
 
   const S = {
     view: "home",
-    version: "1.3.0",
+    version: "1.3.1",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "1.3.0", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "1.3.1", download_url: "", release_url: "" },
     updateDismissed: false,
     checkingUpdate: false,
     state: { status: "disconnected", proxy_mode: "system", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },

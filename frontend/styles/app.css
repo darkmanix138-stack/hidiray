@@ -270,6 +270,135 @@ html[data-theme="light"] {
   --shadow-lg: 0 18px 46px rgba(15, 23, 42, 0.16);
 }
 
+/* Theme 11: Midnight Shield (Deep Cobalt-Navy + Royal Blue Glow) */
+html[data-theme="midnight"] {
+  --bg-app: #0B1020;
+  --bg-app-grad: radial-gradient(ellipse 80% 56% at 18% 0%, rgba(59, 130, 246, 0.18), transparent 62%), radial-gradient(ellipse 70% 54% at 86% 96%, rgba(99, 102, 241, 0.15), transparent 60%);
+  --bg-sidebar: #101629;
+  --bg-surface: #151B2E;
+  --bg-surface-2: #1E2740;
+  --bg-hover: rgba(59, 130, 246, 0.12);
+  --bg-active: rgba(59, 130, 246, 0.2);
+  --bg-input: #0F1526;
+  --border: #263049;
+  --border-strong: rgba(96, 165, 250, 0.45);
+  --card-shine: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --text-primary: #E5E7EB;
+  --text-secondary: #B8C4D8;
+  --text-muted: #94A3B8;
+  --accent: #3B82F6;
+  --accent-2: #6366F1;
+  --accent-deep: #2563EB;
+  --accent-soft: rgba(59, 130, 246, 0.18);
+  --accent-glow: rgba(59, 130, 246, 0.45);
+  --indigo: #60A5FA;
+  --indigo-soft: rgba(96, 165, 250, 0.18);
+}
+
+/* Theme 12: Neon Tunnel (Deep Pitch Obsidian + Electric Purple & Cyan) */
+html[data-theme="neon"] {
+  --bg-app: #0A0A0F;
+  --bg-app-grad: radial-gradient(ellipse 80% 56% at 20% 4%, rgba(168, 85, 247, 0.22), transparent 60%), radial-gradient(ellipse 72% 54% at 85% 96%, rgba(6, 182, 212, 0.17), transparent 60%);
+  --bg-sidebar: #0F0F18;
+  --bg-surface: #141420;
+  --bg-surface-2: #1C1C2E;
+  --bg-hover: rgba(168, 85, 247, 0.14);
+  --bg-active: rgba(168, 85, 247, 0.22);
+  --bg-input: #0D0D16;
+  --border: #2A2A40;
+  --border-strong: rgba(168, 85, 247, 0.48);
+  --card-shine: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --text-primary: #F5F5F5;
+  --text-secondary: #C8C8DC;
+  --text-muted: #A1A1B5;
+  --accent: #A855F7;
+  --accent-2: #06B6D4;
+  --accent-deep: #9333EA;
+  --accent-soft: rgba(168, 85, 247, 0.2);
+  --accent-glow: rgba(168, 85, 247, 0.52);
+  --indigo: #06B6D4;
+  --indigo-soft: rgba(6, 182, 212, 0.2);
+}
+
+/* Theme 13: Clean Cloud (Crisp Sky-White + Cobalt Blue & Azure) */
+html[data-theme="cloud"] {
+  --bg-app: #F8FAFC;
+  --bg-app-grad: radial-gradient(ellipse 82% 54% at 15% 0%, rgba(37, 99, 235, 0.1), transparent 60%), radial-gradient(ellipse 70% 52% at 88% 100%, rgba(14, 165, 233, 0.09), transparent 60%);
+  --bg-sidebar: #FFFFFF;
+  --bg-surface: #FFFFFF;
+  --bg-surface-2: #F1F5F9;
+  --bg-hover: rgba(37, 99, 235, 0.06);
+  --bg-active: rgba(37, 99, 235, 0.13);
+  --bg-input: #EEF2F7;
+  --border: #E2E8F0;
+  --border-strong: rgba(37, 99, 235, 0.36);
+  --card-shine: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+  --accent: #2563EB;
+  --accent-2: #0EA5E9;
+  --accent-deep: #1D4ED8;
+  --accent-soft: rgba(37, 99, 235, 0.13);
+  --accent-glow: rgba(37, 99, 235, 0.28);
+  --indigo: #0EA5E9;
+  --indigo-soft: rgba(14, 165, 233, 0.14);
+  --danger: #DC2626;
+  --amber: #D97706;
+  --shadow-sm: 0 3px 12px rgba(15, 23, 42, 0.07);
+  --shadow-lg: 0 18px 46px rgba(15, 23, 42, 0.15);
+}
+
+/* Theme 14: Emerald Guard (Forest Obsidian + Mint Emerald Shield) */
+html[data-theme="emerald"] {
+  --bg-app: #0C1512;
+  --bg-app-grad: radial-gradient(ellipse 80% 56% at 18% 4%, rgba(16, 185, 129, 0.18), transparent 62%), radial-gradient(ellipse 70% 54% at 86% 96%, rgba(52, 211, 153, 0.13), transparent 60%);
+  --bg-sidebar: #101B17;
+  --bg-surface: #14201B;
+  --bg-surface-2: #1B2B24;
+  --bg-hover: rgba(16, 185, 129, 0.12);
+  --bg-active: rgba(16, 185, 129, 0.2);
+  --bg-input: #0E1915;
+  --border: #24382F;
+  --border-strong: rgba(52, 211, 153, 0.44);
+  --card-shine: inset 0 1px 0 rgba(209, 250, 229, 0.08);
+  --text-primary: #D1FAE5;
+  --text-secondary: #A2D6C1;
+  --text-muted: #86B8A4;
+  --accent: #10B981;
+  --accent-2: #34D399;
+  --accent-deep: #059669;
+  --accent-soft: rgba(16, 185, 129, 0.18);
+  --accent-glow: rgba(16, 185, 129, 0.45);
+  --indigo: #34D399;
+  --indigo-soft: rgba(52, 211, 153, 0.18);
+}
+
+/* Theme 15: Sunset VPN (Warm Espresso-Plum + Vibrant Orange & Magenta) */
+html[data-theme="sunset_vpn"] {
+  --bg-app: #1A1114;
+  --bg-app-grad: radial-gradient(ellipse 80% 56% at 18% 4%, rgba(249, 115, 22, 0.2), transparent 60%), radial-gradient(ellipse 72% 54% at 86% 96%, rgba(236, 72, 153, 0.18), transparent 60%);
+  --bg-sidebar: #22161A;
+  --bg-surface: #2A1B20;
+  --bg-surface-2: #38252C;
+  --bg-hover: rgba(249, 115, 22, 0.13);
+  --bg-active: rgba(249, 115, 22, 0.21);
+  --bg-input: #1E1317;
+  --border: #45303A;
+  --border-strong: rgba(249, 115, 22, 0.46);
+  --card-shine: inset 0 1px 0 rgba(254, 243, 242, 0.08);
+  --text-primary: #FEF3F2;
+  --text-secondary: #DFC3C8;
+  --text-muted: #C4A3A8;
+  --accent: #F97316;
+  --accent-2: #EC4899;
+  --accent-deep: #EA580C;
+  --accent-soft: rgba(249, 115, 22, 0.2);
+  --accent-glow: rgba(249, 115, 22, 0.48);
+  --indigo: #EC4899;
+  --indigo-soft: rgba(236, 72, 153, 0.2);
+}
+
 /* Lite Mode: Zero GPU blur/animation overhead for weak PCs */
 html.lite-mode *,
 html.lite-mode *::before,
@@ -641,7 +770,8 @@ html[dir="ltr"] .sidebar { transform: translateX(-106%); }
   color: #a5b4fc;
   border: 1px solid rgba(99, 102, 241, 0.35);
 }
-html[data-theme="light"] .core-chip { color: #4f46e5; }
+html[data-theme="light"] .core-chip,
+html[data-theme="cloud"] .core-chip { color: #2563eb; }
 
 .topbar-actions {
   display: flex;
@@ -812,14 +942,15 @@ html[data-theme="light"] .core-chip { color: #4f46e5; }
 .proto-wireguard { background: rgba(236, 72, 153, 0.18); color: #f472b6; }
 .proto-socks { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
 
-html[data-theme="light"] .proto-vless { color: #059669; }
-html[data-theme="light"] .proto-vmess { color: #4f46e5; }
-html[data-theme="light"] .proto-trojan { color: #e11d48; }
-html[data-theme="light"] .proto-shadowsocks { color: #b45309; }
-html[data-theme="light"] .proto-hysteria2 { color: #0891b2; }
-html[data-theme="light"] .proto-tuic { color: #7e22ce; }
-html[data-theme="light"] .proto-wireguard { color: #be185d; }
-html[data-theme="light"] .proto-socks { color: #475569; }
+html[data-theme="light"] .proto-vless, html[data-theme="cloud"] .proto-vless { color: #059669; }
+html[data-theme="light"] .proto-vmess, html[data-theme="cloud"] .proto-vmess { color: #2563eb; }
+html[data-theme="light"] .proto-trojan, html[data-theme="cloud"] .proto-trojan { color: #e11d48; }
+html[data-theme="light"] .proto-shadowsocks, html[data-theme="cloud"] .proto-shadowsocks { color: #b45309; }
+html[data-theme="light"] .proto-hysteria2, html[data-theme="cloud"] .proto-hysteria2 { color: #0891b2; }
+html[data-theme="light"] .proto-tuic, html[data-theme="cloud"] .proto-tuic { color: #7e22ce; }
+html[data-theme="light"] .proto-anytls, html[data-theme="cloud"] .proto-anytls { color: #be123c; }
+html[data-theme="light"] .proto-wireguard, html[data-theme="cloud"] .proto-wireguard { color: #be185d; }
+html[data-theme="light"] .proto-socks, html[data-theme="cloud"] .proto-socks { color: #475569; }
 
 .ping-pill {
   display: inline-flex;
@@ -1353,7 +1484,8 @@ html[data-theme="light"] .proto-socks { color: #475569; }
   color: #a5b4fc;
   border-color: var(--indigo);
 }
-html[data-theme="light"] .group-tab.single-tab.active { color: #4f46e5; }
+html[data-theme="light"] .group-tab.single-tab.active,
+html[data-theme="cloud"] .group-tab.single-tab.active { color: #2563eb; }
 
 .bulk-bar {
   display: flex;
@@ -1430,7 +1562,8 @@ html[data-theme="light"] .group-tab.single-tab.active { color: #4f46e5; }
   padding: 1px 6px;
   border: 1px solid rgba(245, 158, 11, 0.35);
 }
-html[data-theme="light"] .manual-badge { color: #b45309; }
+html[data-theme="light"] .manual-badge,
+html[data-theme="cloud"] .manual-badge { color: #b45309; }
 
 .compact-toolbar {
   gap: 8px;
