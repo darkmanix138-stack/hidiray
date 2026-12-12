@@ -725,7 +725,7 @@ window.I18N = {
   }
 };
 
-window.currentLang = "fa";
+window.currentLang = window.__INIT_LANG === "en" ? "en" : "fa";
 
 window.t = function (key) {
   const dict = window.I18N[window.currentLang] || window.I18N.fa;

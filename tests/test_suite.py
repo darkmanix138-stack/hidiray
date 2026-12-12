@@ -318,9 +318,9 @@ class TestDatabaseAndServer(unittest.TestCase):
                     html = resp.read().decode()
                     self.assertIn("HidiRay", html)
             finally:
-                app.shutdown()
                 srv.shutdown()
                 srv.server_close()
+                app.shutdown()
 
     def test_telegram_unwrap_gzip_sub_and_real_core_connect(self):
         # Verify deep-link & Telegram caption unwrapping + info-node detection
@@ -423,11 +423,11 @@ class TestDatabaseAndServer(unittest.TestCase):
                     st, disc = req("POST", "/api/disconnect", {})
                     self.assertEqual(disc["status"], "disconnected")
             finally:
-                app.shutdown()
                 srv.shutdown()
                 srv.server_close()
                 mock_srv.shutdown()
                 mock_srv.server_close()
+                app.shutdown()
                 # Restore system proxy if previously enabled
                 if prev_proxy.get("enabled") and prev_proxy.get("server"):
                     from backend.sysproxy import set_system_proxy
@@ -614,12 +614,19 @@ class TestDatabaseAndServer(unittest.TestCase):
                     with urllib.request.urlopen(r, timeout=10) as resp:
                         return resp.status, json.loads(resp.read().decode())
 
-                # Bootstrap exposes version 2.0.0, groups, update
+                # Bootstrap exposes version 2.0.1, groups, update
                 st, boot = req("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                self.assertEqual(boot["version"], "2.0.0")
+                self.assertEqual(boot["version"], "2.0.1")
                 self.assertIn("groups", boot)
                 self.assertIn("update", boot)
+
+                # Verify zero-flash server-side English HTML injection
+                req("PUT", "/api/settings", {"language": "en", "theme": "neon"})
+                idx_html = urllib.request.urlopen(f"{base}/", timeout=5).read().decode("utf-8")
+                self.assertIn('<html lang="en" dir="ltr" data-theme="neon">', idx_html)
+                self.assertIn('window.__INIT_LANG="en"', idx_html)
+                req("PUT", "/api/settings", {"language": "fa", "theme": "midnight"})
 
                 # Create custom group
                 st, grp = req("POST", "/api/groups", {"name": "گیمینگ", "icon": "🎮"})
@@ -658,9 +665,9 @@ class TestDatabaseAndServer(unittest.TestCase):
                 self.assertEqual(len(db.list_configs(group_id=gid)), 0)
                 self.assertEqual(len(db.list_configs(only_single=True)), 1)
             finally:
-                app.shutdown()
                 srv.shutdown()
                 srv.server_close()
+                app.shutdown()
 
     def test_v7_tun_ping_helper(self):
         from backend.tester import _get_physical_if_index, test_tcp_ping
@@ -774,9 +781,9 @@ class TestDatabaseAndServer(unittest.TestCase):
                     res = json.loads(resp.read().decode())
                     self.assertEqual(res["proxy_mode"], "pac")
             finally:
-                app.shutdown()
                 srv.shutdown()
                 srv.server_close()
+                app.shutdown()
 
 
 if __name__ == "__main__":

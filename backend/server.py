@@ -583,6 +583,31 @@ def _make_handler(app: HidiRayApp):
             elif not mime:
                 mime = "application/octet-stream"
             data = target.read_bytes()
+            if target.name == "index.html":
+                try:
+                    st = app.db.get_settings()
+                    lang = "en" if str(st.get("language") or "fa").lower() == "en" else "fa"
+                    direction = "ltr" if lang == "en" else "rtl"
+                    raw_theme = str(st.get("theme") or "midnight").lower()
+                    alias = {
+                        "dark": "emerald", "matrix": "emerald", "cyber": "neon",
+                        "ocean": "midnight", "nord": "midnight", "light": "cloud", "sunset_vpn": "sunset",
+                    }
+                    theme = alias.get(raw_theme, raw_theme)
+                    if theme not in ("midnight", "venom", "neon", "emerald", "sunset", "galaxy", "amoled", "cloud"):
+                        theme = "midnight"
+                    lite_attr = ' class="lite-mode"' if st.get("lite_mode") else ""
+                    html_txt = data.decode("utf-8")
+                    html_txt = html_txt.replace(
+                        '<html lang="fa" dir="rtl" data-theme="dark">',
+                        f'<html lang="{lang}" dir="{direction}" data-theme="{theme}"{lite_attr}>',
+                        1,
+                    )
+                    init_js = f'<script>window.__INIT_LANG={json.dumps(lang)};window.__INIT_THEME={json.dumps(theme)};</script>'
+                    html_txt = html_txt.replace("</head>", f"  {init_js}\n</head>", 1)
+                    data = html_txt.encode("utf-8")
+                except Exception:
+                    pass
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(data)))

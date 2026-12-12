@@ -39,8 +39,21 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val REQ_VPN = 101
         private const val REQ_NOTIF = 102
-        const val APP_VERSION = "2.0.0"
+        const val APP_VERSION = "2.0.1"
         const val GITHUB_URL = "https://github.com/darkmanix138-stack/hidiray"
+    }
+
+    private fun isEnglish(): Boolean = storage.getSettings().optString("language") == "en"
+
+    private fun themeBgColor(theme: String): Int = when (theme) {
+        "venom" -> 0xFF050309.toInt()
+        "neon" -> 0xFF0A0A0F.toInt()
+        "emerald" -> 0xFF0C1512.toInt()
+        "sunset" -> 0xFF1A1114.toInt()
+        "galaxy" -> 0xFF060618.toInt()
+        "amoled" -> 0xFF000000.toInt()
+        "cloud" -> 0xFFF8FAFC.toInt()
+        else -> 0xFF0B1020.toInt()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -54,12 +67,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val initialBg = themeBgColor(storage.getSettings().optString("theme", "midnight"))
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             settings.allowFileAccess = true
-            setBackgroundColor(0xFF0B1020.toInt())
+            setBackgroundColor(initialBg)
             webViewClient = WebViewClient()
             addJavascriptInterface(AndroidBridge(), "AndroidBridge")
         }
@@ -174,7 +188,11 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun saveSettings(jsonStr: String): String {
             val patch = JSONObject(jsonStr)
-            storage.updateSettings(patch)
+            val updated = storage.updateSettings(patch)
+            if (patch.has("theme")) {
+                val bg = themeBgColor(updated.optString("theme", "midnight"))
+                runOnUiThread { try { webView.setBackgroundColor(bg) } catch (_: Exception) {} }
+            }
             return buildBootstrap().toString()
         }
 
@@ -233,14 +251,16 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         val parsed = ConfigParser.parseContent(text)
                         if (parsed.isEmpty()) {
-                            pushJsEvent("import_done", JSONObject().put("ok", false).put("error", "کانفیگ یا لینک اشتراک معتبری یافت نشد"))
+                            val msg = if (isEnglish()) "No valid config or subscription link found" else "کانفیگ یا لینک اشتراک معتبری یافت نشد"
+                            pushJsEvent("import_done", JSONObject().put("ok", false).put("error", msg))
                             return@launch
                         }
                         storage.addConfigs(parsed, subId = subId, groupId = groupId)
                         pushJsEvent("import_done", JSONObject().put("ok", true).put("type", "configs").put("count", parsed.size).put("bootstrap", buildBootstrap()))
                     }
                 } catch (e: Exception) {
-                    pushJsEvent("import_done", JSONObject().put("ok", false).put("error", e.message ?: "خطا در وارد کردن"))
+                    val fallback = if (isEnglish()) "Import failed" else "خطا در وارد کردن"
+                    pushJsEvent("import_done", JSONObject().put("ok", false).put("error", e.message ?: fallback))
                 }
             }
         }
@@ -255,7 +275,7 @@ class MainActivity : AppCompatActivity() {
                         val s = subs.getJSONObject(i)
                         if (s.optString("id") == subId) { url = s.optString("url"); break }
                     }
-                    if (url.isBlank()) throw IllegalStateException("اشتراک یافت نشد")
+                    if (url.isBlank()) throw IllegalStateException(if (isEnglish()) "Subscription not found" else "اشتراک یافت نشد")
                     val fetched = ConfigParser.fetchSubscription(url)
                     storage.replaceSubConfigs(subId, fetched.configs)
                     storage.updateSub(subId, JSONObject()
@@ -267,7 +287,8 @@ class MainActivity : AppCompatActivity() {
                     )
                     pushJsEvent("sub_updated", JSONObject().put("ok", true).put("count", fetched.configs.size).put("bootstrap", buildBootstrap()))
                 } catch (e: Exception) {
-                    pushJsEvent("sub_updated", JSONObject().put("ok", false).put("error", e.message ?: "خطا در بروزرسانی"))
+                    val fallback = if (isEnglish()) "Update failed" else "خطا در بروزرسانی"
+                    pushJsEvent("sub_updated", JSONObject().put("ok", false).put("error", e.message ?: fallback))
                 }
             }
         }

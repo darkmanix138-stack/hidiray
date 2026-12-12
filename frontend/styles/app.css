@@ -2825,3 +2825,187 @@ html[data-theme="cloud"] .manual-badge { color: #b45309; }
   margin-inline-start: 4px;
 }
 
+/* ==========================================================================
+   Ultra-Compact Narrow Horizontal Desktop Mode (down to 340px wide)
+   ========================================================================== */
+@media (max-width: 700px) {
+  .topbar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .topbar-title-group {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .topbar-quick-nav {
+    flex: 1;
+    justify-content: space-between;
+    min-width: 0;
+  }
+  .qnav-btn {
+    flex: 1;
+    justify-content: center;
+    padding: 5px 6px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .topbar-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .segmented {
+    flex: 1;
+    min-width: 0;
+    justify-content: space-between;
+  }
+  .seg-btn {
+    flex: 1;
+    padding: 4px 5px;
+    font-size: 11px;
+    text-align: center;
+  }
+  .content-scroll {
+    padding: 10px 10px 20px;
+  }
+  .home-grid {
+    gap: 12px;
+  }
+  .hero-card {
+    padding: 16px 12px;
+    min-height: auto;
+  }
+  .hero-connect-row {
+    flex-direction: column;
+    gap: 12px;
+    margin: 10px 0;
+  }
+  .hero-ip-widget {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    padding: 11px 12px;
+  }
+  .power-stage {
+    width: 174px;
+    height: 174px;
+  }
+  .power-btn {
+    width: 130px;
+    height: 130px;
+  }
+  .power-btn svg {
+    width: 38px;
+    height: 38px;
+  }
+  .stats-row {
+    gap: 8px;
+  }
+  .stat-card {
+    padding: 10px 12px;
+  }
+  .stat-value {
+    font-size: 16px;
+  }
+  .subs-grid,
+  .cores-grid,
+  .preset-grid {
+    grid-template-columns: 1fr;
+  }
+  .quick-paste-card {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .quick-paste-card .input {
+    min-width: 0;
+    flex: 1 1 180px;
+  }
+  .active-server-bar {
+    flex-wrap: wrap;
+    padding: 9px 11px;
+    gap: 8px;
+  }
+  .theme-orb-popover {
+    width: min(296px, calc(100vw - 24px));
+  }
+  .modal-dialog,
+  .modal-dialog.modal-lg {
+    width: calc(100vw - 20px);
+    max-width: calc(100vw - 20px);
+  }
+}
+
+@media (max-width: 500px) {
+  #btnQuickClip span:not(.btn-ic),
+  #btnQuickAdd span:not(.btn-ic) {
+    display: none;
+  }
+  #btnQuickClip,
+  #btnQuickAdd {
+    padding: 6px 8px;
+  }
+  .qnav-btn {
+    padding: 4px 4px;
+    font-size: 11px;
+  }
+  .qnav-count {
+    font-size: 9.5px;
+    padding: 0 4px;
+  }
+  .seg-btn {
+    padding: 4px 3px;
+    font-size: 10.5px;
+  }
+  .data-table.compact-table .col-chk,
+  .data-table.compact-table .col-pin,
+  .data-table.compact-table .col-proto {
+    display: none;
+  }
+  .data-table.compact-table .col-ping {
+    width: 68px;
+  }
+  .data-table.compact-table .col-acts {
+    width: 86px;
+  }
+  .data-table.compact-table th,
+  .data-table.compact-table td {
+    padding: 7px 4px;
+  }
+  .row-actions {
+    gap: 2px;
+  }
+  .icon-btn {
+    width: 24px;
+    height: 24px;
+  }
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .speedtest-metrics {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  .st-metric {
+    padding: 9px 10px;
+  }
+  .st-metric-val {
+    font-size: 16px;
+  }
+  .best-item {
+    padding: 7px 8px;
+    gap: 6px;
+  }
+  .sub-url {
+    max-width: 190px;
+  }
+  .theme-orb-settings {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px 4px;
+  }
+  .theme-orb-sphere {
+    width: 44px;
+    height: 44px;
+  }
+}
+

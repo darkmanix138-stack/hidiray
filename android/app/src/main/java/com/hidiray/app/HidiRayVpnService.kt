@@ -80,7 +80,8 @@ class HidiRayVpnService : VpnService() {
             }
             ACTION_START -> {
                 val cfgId = intent.getStringExtra(EXTRA_CONFIG_ID) ?: ""
-                startForegroundSafe("در حال اتصال...")
+                val en = Storage(this).getSettings().optString("language") == "en"
+                startForegroundSafe(if (en) "Connecting..." else "در حال اتصال...", en)
                 scope.launch { startTunnel(cfgId) }
                 return START_STICKY
             }
@@ -111,6 +112,7 @@ class HidiRayVpnService : VpnService() {
         stopTunnel(emit = false)
         val storage = Storage(this)
         val settings = storage.getSettings()
+        val en = settings.optString("language") == "en"
         val cfg = storage.getConfig(configId)
             ?: storage.getConfig(settings.optString("selected_config_id"))
             ?: run {
@@ -120,7 +122,7 @@ class HidiRayVpnService : VpnService() {
 
         if (cfg == null) {
             status = "error"
-            lastError = "هیچ کانفیگی وجود ندارد"
+            lastError = if (en) "No configs available" else "هیچ کانفیگی وجود ندارد"
             notifyState()
             stopSelf()
             return
@@ -149,7 +151,9 @@ class HidiRayVpnService : VpnService() {
                 builder.addDisallowedApplication(packageName)
             } catch (_: Exception) {}
 
-            val pfd = builder.establish() ?: throw IllegalStateException("دسترسی VPN توسط سیستم تایید نشد")
+            val pfd = builder.establish() ?: throw IllegalStateException(
+                if (en) "VPN permission denied by system" else "دسترسی VPN توسط سیستم تایید نشد"
+            )
             tunInterface = pfd
 
             val bypassIran = settings.optBoolean("bypass_iran", true)
@@ -178,13 +182,13 @@ class HidiRayVpnService : VpnService() {
             totalDown = 0L
             upSpeed = 0L
             downSpeed = 0L
-            startForegroundSafe("متصل • $activeConfigName")
+            startForegroundSafe((if (en) "Connected • " else "متصل • ") + activeConfigName, en)
             notifyState()
             startStatsLoop(ctrl)
         } catch (e: Exception) {
             stopTunnel(emit = false)
             status = "error"
-            lastError = e.message ?: "خطا در برقراری اتصال"
+            lastError = e.message ?: if (en) "Connection failed" else "خطا در برقراری اتصال"
             notifyState()
             stopSelf()
         }
@@ -238,7 +242,7 @@ class HidiRayVpnService : VpnService() {
         onStateListener?.invoke(snapshot())
     }
 
-    private fun startForegroundSafe(subtitle: String) {
+    private fun startForegroundSafe(subtitle: String, en: Boolean = false) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(CHANNEL_ID, "HidiRay VPN", NotificationManager.IMPORTANCE_LOW)
@@ -258,7 +262,7 @@ class HidiRayVpnService : VpnService() {
             .setContentText(subtitle)
             .setOngoing(true)
             .setContentIntent(openIntent)
-            .addAction(0, "قطع اتصال", stopIntent)
+            .addAction(0, if (en) "Disconnect" else "قطع اتصال", stopIntent)
             .build()
 
         if (Build.VERSION.SDK_INT >= 34) {

@@ -2,7 +2,7 @@
 !include "MUI2.nsh"
 
 !define APP_NAME "HidiRay"
-!define APP_VERSION "2.0.0"
+!define APP_VERSION "2.0.1"
 !define APP_PUBLISHER "DarkManix"
 !define APP_EXE "HidiRay.exe"
 !define APP_REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"

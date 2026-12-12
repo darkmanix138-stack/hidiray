@@ -235,7 +235,7 @@ def main() -> None:
         except Exception:
             return
         patch: dict = {}
-        if w is not None and 720 <= w <= 3000:
+        if w is not None and 340 <= w <= 3000:
             patch["window_width"] = int(w)
         if h is not None and 520 <= h <= 2000:
             patch["window_height"] = int(h)
@@ -308,10 +308,10 @@ def main() -> None:
 
     threading.Thread(target=_start_tray_async, daemon=True).start()
 
-    # Load user's saved window dimensions (compact 960x640 default!)
+    # Load user's saved window dimensions (supports ultra-narrow horizontal mode down to 340px!)
     win_w = int(settings.get("window_width") or 960)
     win_h = int(settings.get("window_height") or 640)
-    win_w = max(720, min(2600, win_w))
+    win_w = max(340, min(2600, win_w))
     win_h = max(520, min(1800, win_h))
     win_x = settings.get("window_x")
     win_y = settings.get("window_y")
@@ -330,7 +330,7 @@ def main() -> None:
             url=url,
             width=win_w,
             height=win_h,
-            min_size=(720, 520),
+            min_size=(340, 520),
             resizable=True,
             background_color="#090d16",
             hidden=args.minimized,
