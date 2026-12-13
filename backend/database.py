@@ -48,6 +48,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "custom_singbox_path": "",
     "selected_config_id": None,
     "selected_sub_id": None,
+    "selected_builtin_mode": "",
     "auto_select_mode": False,
     "window_width": 960,
     "window_height": 640,

@@ -3,10 +3,11 @@
 (function () {
   const THEME_LIST = [
     { id: "midnight", key: "themeMidnight", c1: "#0b1020", c2: "#60a5fa", c3: "#3b82f6", glow: "rgba(59,130,246,0.6)" },
+    { id: "cyber_neon", key: "themeCyberNeon", c1: "#0d0f14", c2: "#19f5c2", c3: "#f43f8e", glow: "rgba(25,245,194,0.65)" },
+    { id: "volcanic", key: "themeVolcanic", c1: "#0f0e11", c2: "#f59e0b", c3: "#ea580c", glow: "rgba(245,158,11,0.65)" },
     { id: "venom", key: "themeVenom", c1: "#090610", c2: "#f8fafc", c3: "#ff2e63", glow: "rgba(255,46,99,0.72)", isVenom: true },
     { id: "neon", key: "themeNeon", c1: "#0a0a0f", c2: "#06b6d4", c3: "#a855f7", glow: "rgba(168,85,247,0.65)" },
     { id: "emerald", key: "themeEmerald", c1: "#0c1512", c2: "#34d399", c3: "#10b981", glow: "rgba(16,185,129,0.6)" },
-    { id: "sunset", key: "themeSunset", c1: "#1a1114", c2: "#f97316", c3: "#ec4899", glow: "rgba(249,115,22,0.62)" },
     { id: "galaxy", key: "themeGalaxy", c1: "#f472b6", c2: "#c7d2fe", c3: "#818cf8", glow: "rgba(129,140,248,0.6)" },
     { id: "amoled", key: "themeAmoled", c1: "#000000", c2: "#2dd4bf", c3: "#0f172a", glow: "rgba(45,212,191,0.62)", isAmoled: true },
     { id: "cloud", key: "themeCloud", c1: "#2563eb", c2: "#ffffff", c3: "#0ea5e9", glow: "rgba(37,99,235,0.48)", isLight: true },
@@ -16,22 +17,23 @@
   const THEME_ALIAS = {
     dark: "emerald",
     matrix: "emerald",
-    cyber: "neon",
+    cyber: "cyber_neon",
     ocean: "midnight",
     nord: "midnight",
     light: "cloud",
-    sunset_vpn: "sunset",
+    sunset: "volcanic",
+    sunset_vpn: "volcanic",
   };
 
   const S = {
     view: "home",
-    version: "2.0.1",
+    version: "2.1.0",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "2.0.1", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "2.1.0", download_url: "", release_url: "" },
     updateDismissed: false,
     checkingUpdate: false,
-    state: { status: "disconnected", proxy_mode: "system", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },
+    state: { status: "disconnected", proxy_mode: "system", active_builtin_mode: "", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },
     settings: {},
     subscriptions: [],
     groups: [],
@@ -44,9 +46,10 @@
     // View-local state (Strictly separated: 'single' OR 'grp:<id>' OR 'sub:<id>' — never mixed!)
     cfgTab: "single",
     homeGroupId: null,
+    homeSearch: "",
     cfgSearch: "",
     cfgProto: "all",
-    cfgSort: "default",
+    cfgSort: "tcp",
     selectedIds: new Set(),
     expandedSubIds: new Set(),
     bypassFilter: "all", // "all" | "app" | "link"
@@ -198,8 +201,11 @@
       let extra = "";
       try {
         const d = JSON.parse(ev.data);
-        if (d.count) extra = ` (${d.passed || 0}/${d.count} ${window.t("pingPassed")})`;
-      } catch {}
+        S.cfgSort = d.kind === "real" ? "real" : "tcp";
+        if (d.count) extra = ` — ${d.passed || 0}/${d.count} ${window.t("pingPassed")}`;
+      } catch {
+        S.cfgSort = "tcp";
+      }
       window.toast(`${window.t("toastPingDone")}${extra}`);
       if (S.view === "configs" || S.view === "subscriptions" || S.view === "home") renderCurrentView();
     });
@@ -447,7 +453,8 @@
       coreChip.style.display = "none";
     }
 
-    const mode = S.settings.proxy_mode || S.state.proxy_mode || "system";
+    let mode = S.settings.proxy_mode || S.state.proxy_mode || "system";
+    if (mode === "manual") mode = "system";
     document.querySelectorAll("#modeSegment .seg-btn").forEach((b) => {
       b.classList.toggle("active", b.getAttribute("data-mode") === mode);
     });
@@ -706,11 +713,13 @@
     if (S.view === "home" || S.view === "configs") renderCurrentView();
     try {
       const res = await window.API.post("/api/test/find-best", { ids: specificIds || [], connect: autoConnect });
+      S.cfgSort = "tcp";
       if (res.found && res.best) {
         if (res.state) S.state = res.state;
         await refreshLists();
         window.toast(`🏆 ${window.Flags.stripFlagEmoji(res.best.name)} • ${res.delay} ms`);
       } else {
+        await refreshLists();
         window.toast(window.t("noReachableServer"), "warn", 4000);
       }
     } catch (e) {
@@ -730,15 +739,16 @@
       ? S.configs.filter((c) => !c.sub_id && c.group_id === activeGroupId)
       : S.configs.filter((c) => !c.sub_id && !c.group_id)
     ).slice();
+    const q = (S.homeSearch || "").trim().toLowerCase();
+    const score = (c) => {
+      const p = Number(c.tcp_ping) || 0;
+      return p > 0 ? p : p === 0 ? 500000 : 999999;
+    };
     const ranked = pool
       .slice()
-      .sort((a, b) => {
-        const pa = Number(a.tcp_ping) > 0 ? Number(a.tcp_ping) : 999999;
-        const pb = Number(b.tcp_ping) > 0 ? Number(b.tcp_ping) : 999999;
-        return pa - pb;
-      })
-      .slice(0, 5);
-    const activeId = S.state.status === "connected" ? S.state.active_config_id : null;
+      .filter((c) => !q || (c.name || "").toLowerCase().includes(q) || (c.address || "").toLowerCase().includes(q) || (c.protocol || "").toLowerCase().includes(q))
+      .sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned) || score(a) - score(b));
+    const activeId = S.state.status === "connected" && !S.state.active_builtin_mode ? S.state.active_config_id : null;
 
     const listHtml = ranked.length
       ? `<div class="best-list">
@@ -771,15 +781,17 @@
       <div class="card best-servers-card" id="bestServersCard">
         <div class="best-head">
           <div style="font-size:13.5px;font-weight:700">🏆 ${window.t("bestServersTitle")}</div>
-          <div style="display:flex;gap:6px">
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
             <button class="btn btn-secondary btn-xs" id="btnScanBestOnly" ${S.findingBest || !pool.length ? "disabled" : ""}>
               ${S.findingBest ? "..." : "⚡ " + window.t("scanBestBtn")}
             </button>
             <button class="btn btn-primary btn-xs" id="btnScanConnectBest" ${S.findingBest || !pool.length ? "disabled" : ""}>
               ${window.t("connectBestBtn")}
             </button>
+            <button class="btn btn-secondary btn-xs" id="btnBestOpenAll">${window.t("allConfigsBtn")}</button>
           </div>
         </div>
+        ${pool.length > 4 ? `<input class="input" id="homeQuickSearch" style="padding:7px 10px;font-size:12px" value="${window.FMT.esc(S.homeSearch)}" placeholder="${window.FMT.esc(window.t("quickSearchPlaceholder"))}" />` : ""}
         ${listHtml}
       </div>
     `;
@@ -899,6 +911,11 @@
     const selectedCfg = getSelectedConfig();
     const autoMode = Boolean(S.settings.auto_select_mode);
     const activeSubId = S.settings.selected_sub_id;
+    const activeBuiltin = (isConn || isBusy)
+      ? (S.state.active_builtin_mode || "")
+      : (S.settings.selected_builtin_mode || "");
+    const builtinNames = { masque1: "MASQUE 1", masque2: "MASQUE 2", gool: "Gool" };
+    const builtinSubs = { masque1: "HTTP/3 QUIC • FREE", masque2: "HTTP/2 TCP • FREE", gool: "WARP-in-WARP • FREE" };
     // If selected config belongs to a custom group, keep homeGroupId synced unless user chose a sub
     if (activeSubId) {
       S.homeGroupId = null;
@@ -958,8 +975,30 @@
             <span>🇮🇷 ${window.t("pacActiveBanner")}</span>
           </div>` : ""}
 
-        <!-- Left Hero Card (Hiddify Power Button + Source Switcher) -->
+        <!-- Left Hero Card (Hiddify Power Button + Free Built-in Modes + Source Switcher) -->
         <section class="card hero-card ${isConn ? "is-connected" : ""}">
+          <!-- Free Configless Modes (MASQUE 1, MASQUE 2, Gool) -->
+          <div class="free-modes-bar">
+            <div class="free-modes-head">
+              <span>⚡ ${window.t("freeConnectTitle")}</span>
+              <span class="free-pill-tag">${window.t("freeBadge")}</span>
+            </div>
+            <div class="free-modes-grid">
+              <button type="button" class="free-mode-btn ${activeBuiltin === "masque1" ? "active" : ""}" data-builtin-mode="masque1">
+                <span class="free-mode-name">MASQUE 1</span>
+                <span class="free-mode-sub">HTTP/3 QUIC</span>
+              </button>
+              <button type="button" class="free-mode-btn ${activeBuiltin === "masque2" ? "active" : ""}" data-builtin-mode="masque2">
+                <span class="free-mode-name">MASQUE 2</span>
+                <span class="free-mode-sub">HTTP/2 TCP</span>
+              </button>
+              <button type="button" class="free-mode-btn ${activeBuiltin === "gool" ? "active" : ""}" data-builtin-mode="gool">
+                <span class="free-mode-name">Gool</span>
+                <span class="free-mode-sub">WARP-in-WARP</span>
+              </button>
+            </div>
+          </div>
+
           <div class="source-selector-row">
             <div class="source-tabs">${sourceChips}</div>
             ${activeSubId ? `
@@ -1012,24 +1051,30 @@
 
           <div class="active-server-bar">
             <div class="active-server-meta">
-              ${selectedCfg ? window.Flags.svg(selectedCfg, "md") : ""}
-              ${selectedCfg ? `<span class="badge proto-${selectedCfg.protocol}">${selectedCfg.protocol}</span>` : ""}
-              <div style="min-width:0">
+              ${activeBuiltin ? `<span class="badge proto-vless">${window.t("freeBadge")}</span>` : (selectedCfg ? window.Flags.svg(selectedCfg, "md") : "")}
+              ${!activeBuiltin && selectedCfg ? `<span class="badge proto-${selectedCfg.protocol}">${selectedCfg.protocol}</span>` : ""}
+              <div style="min-width:0;flex:1">
                 <div class="active-server-name">
-                  ${autoMode && activeSubId
+                  ${activeBuiltin
+                    ? `⚡ ${builtinNames[activeBuiltin] || activeBuiltin}`
+                    : autoMode && activeSubId
                     ? `⚡ ${window.t("autoFastestShort")} — ${window.FMT.esc(selectedCfg ? window.Flags.stripFlagEmoji(selectedCfg.name) : "")}`
                     : selectedCfg
                     ? window.FMT.esc(window.Flags.stripFlagEmoji(selectedCfg.name))
                     : window.t("noServerSelected")}
                 </div>
                 <div class="active-server-sub mono">
-                  ${selectedCfg ? `${window.FMT.esc(selectedCfg.address)}:${selectedCfg.port} • ${selectedCfg.network.toUpperCase()}${selectedCfg.security !== "none" ? "+" + selectedCfg.security.toUpperCase() : ""}` : "—"}
+                  ${activeBuiltin
+                    ? (builtinSubs[activeBuiltin] || "FREE")
+                    : selectedCfg
+                    ? `${window.FMT.esc(selectedCfg.address)}:${selectedCfg.port} • ${selectedCfg.network.toUpperCase()}${selectedCfg.security !== "none" ? "+" + selectedCfg.security.toUpperCase() : ""}`
+                    : "—"}
                 </div>
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-              <span id="homeActivePing">${S.activePingMs !== null ? window.FMT.pingHtml(S.activePingMs) : (selectedCfg ? window.FMT.pingHtml(selectedCfg.tcp_ping) : "")}</span>
-              ${selectedCfg ? `<button class="btn btn-secondary btn-xs" id="btnHomeTestDelay">${window.t("testDelay")}</button>` : ""}
+              ${!activeBuiltin ? `<span id="homeActivePing">${S.activePingMs !== null ? window.FMT.pingHtml(S.activePingMs) : (selectedCfg ? window.FMT.pingHtml(selectedCfg.tcp_ping) : "")}</span>` : ""}
+              ${!activeBuiltin && selectedCfg ? `<button class="btn btn-secondary btn-xs" id="btnHomeTestDelay">${window.t("testDelay")}</button>` : ""}
               <button class="btn btn-secondary btn-xs" id="btnHomeSwitch">${window.t("changeServer")}</button>
             </div>
           </div>
@@ -1088,6 +1133,10 @@
     document.getElementById("btnPower").onclick = async () => {
       if (S.state.status === "connected" || S.state.status === "connecting") {
         await disconnectNow();
+      } else if (activeBuiltin) {
+        await connectTo({ builtin_mode: activeBuiltin });
+      } else if (!selectedCfg && !S.configs.length) {
+        await connectTo({ builtin_mode: "masque1" });
       } else {
         await connectTo({
           sub_id: S.settings.selected_sub_id || null,
@@ -1095,6 +1144,14 @@
         });
       }
     };
+
+    el.querySelectorAll("[data-builtin-mode]").forEach((btn) => {
+      btn.onclick = async () => {
+        const mode = btn.getAttribute("data-builtin-mode");
+        if (!mode) return;
+        await connectTo({ builtin_mode: mode });
+      };
+    });
 
     document.querySelectorAll(".source-chip").forEach((chip) => {
       chip.onclick = async () => {
@@ -1105,12 +1162,13 @@
           const firstSingle = S.configs.find((c) => !c.sub_id && !c.group_id);
           await window.API.put("/api/settings", {
             selected_sub_id: null,
+            selected_builtin_mode: "",
             auto_select_mode: false,
             selected_config_id: firstSingle ? firstSingle.id : S.settings.selected_config_id,
           });
           await refreshLists();
           if (wasConnected && firstSingle) {
-            await connectTo({ config_id: firstSingle.id, auto_mode: false });
+            await connectTo({ config_id: firstSingle.id, auto_mode: false, builtin_mode: "" });
           }
         } else if (src.startsWith("grp:")) {
           const gid = Number(src.split(":")[1]);
@@ -1118,12 +1176,13 @@
           const firstGrp = S.configs.find((c) => !c.sub_id && c.group_id === gid);
           await window.API.put("/api/settings", {
             selected_sub_id: null,
+            selected_builtin_mode: "",
             auto_select_mode: false,
             selected_config_id: firstGrp ? firstGrp.id : S.settings.selected_config_id,
           });
           await refreshLists();
           if (wasConnected && firstGrp) {
-            await connectTo({ config_id: firstGrp.id, auto_mode: false });
+            await connectTo({ config_id: firstGrp.id, auto_mode: false, builtin_mode: "" });
           }
         } else {
           S.homeGroupId = null;
@@ -1131,12 +1190,13 @@
           const firstNode = S.configs.find((c) => c.sub_id === sid);
           await window.API.put("/api/settings", {
             selected_sub_id: sid,
+            selected_builtin_mode: "",
             auto_select_mode: true,
             selected_config_id: firstNode ? firstNode.id : S.settings.selected_config_id,
           });
           await refreshLists();
           if (wasConnected) {
-            await connectTo({ sub_id: sid, auto_mode: true });
+            await connectTo({ sub_id: sid, auto_mode: true, builtin_mode: "" });
           }
         }
       };
@@ -1165,8 +1225,30 @@
     if (btnScanOnly) btnScanOnly.onclick = () => runFindAndConnectBest(bestIds, false);
     const btnScanConn = document.getElementById("btnScanConnectBest");
     if (btnScanConn) btnScanConn.onclick = () => runFindAndConnectBest(bestIds, true);
+    const btnBestOpenAll = document.getElementById("btnBestOpenAll");
+    if (btnBestOpenAll) {
+      btnBestOpenAll.onclick = () => {
+        S.cfgTab = activeSubId ? `sub:${activeSubId}` : activeGroupId ? `grp:${activeGroupId}` : "single";
+        switchView("configs");
+      };
+    }
+    const homeQSearch = document.getElementById("homeQuickSearch");
+    if (homeQSearch) {
+      homeQSearch.oninput = (e) => {
+        S.homeSearch = e.target.value;
+        const card = document.getElementById("bestServersCard");
+        if (card) {
+          renderHome();
+          const el2 = document.getElementById("homeQuickSearch");
+          if (el2) {
+            el2.focus();
+            el2.setSelectionRange(el2.value.length, el2.value.length);
+          }
+        }
+      };
+    }
     el.querySelectorAll("[data-best-conn]").forEach((b) => {
-      b.onclick = () => connectTo({ config_id: Number(b.dataset.bestConn), auto_mode: false });
+      b.onclick = () => connectTo({ config_id: Number(b.dataset.bestConn), auto_mode: false, builtin_mode: "" });
     });
 
     const btnDelay = document.getElementById("btnHomeTestDelay");
@@ -1202,7 +1284,7 @@
         const res = await window.API.post("/api/configs/import", { text: val, auto_detect_sub: true });
         inp.value = "";
         if (res.type === "subscription") {
-          window.toast(`${window.t("toastImportedSubs")}: ${res.subscription.name} (${res.nodes_count})`);
+          window.toast(`${window.t("toastImportedSubs")}: ${res.subscription.name} — ${res.nodes_count}`);
         } else {
           window.toast(`${res.count} ${window.t("toastImportedCfgs")}`);
         }

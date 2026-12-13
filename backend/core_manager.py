@@ -15,6 +15,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from backend.builtin_tunnel import get_builtin_profile, start_builtin_helper
 from backend.config_builder import (
     build_singbox_config,
     build_xray_config,
@@ -150,7 +151,7 @@ def cleanup_orphan_cores(cores_dir: Path | None = None, keep_pid: int | None = N
             while ok:
                 exe_name = (pe.szExeFile or "").lower()
                 pid = int(pe.th32ProcessID)
-                if exe_name in ("xray.exe", "sing-box.exe") and pid != keep_pid:
+                if exe_name in ("xray.exe", "sing-box.exe", "usque.exe", "warp-plus.exe") and pid != keep_pid:
                     h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, 0, pid)
                     if h:
                         try:
@@ -225,6 +226,7 @@ class CoreManager:
         self.downloader = downloader
         self._lock = threading.RLock()
         self._proc: subprocess.Popen | None = None
+        self._helper_proc: subprocess.Popen | None = None
         self._job_handle: int | None = _create_kill_on_close_job()
         self._stop_event = threading.Event()
         self._listeners: list[Callable[[str, dict[str, Any]], None]] = []
@@ -232,6 +234,7 @@ class CoreManager:
         self.status: str = "disconnected"  # disconnected | connecting | connected | error
         self.last_error: str = ""
         self.active_core: str = ""
+        self.active_builtin_mode: str = ""
         self.active_config: dict[str, Any] | None = None
         self.active_auto_sub_id: int | None = None
         self.active_proxy_mode: str = "system"
@@ -321,6 +324,7 @@ class CoreManager:
                 "status": self.status,
                 "last_error": self.last_error,
                 "active_core": self.active_core,
+                "active_builtin_mode": self.active_builtin_mode,
                 "active_config_id": self.active_config.get("id") if self.active_config else None,
                 "active_config_name": self.active_config.get("name") if self.active_config else "",
                 "active_config_protocol": self.active_config.get("protocol") if self.active_config else "",
@@ -342,19 +346,46 @@ class CoreManager:
     # Connect / Disconnect
     # ------------------------------------------------------------------
 
+    def _drain_helper_output(self, proc: subprocess.Popen, label: str) -> None:
+        try:
+            if not proc.stdout:
+                return
+            for raw in iter(proc.stdout.readline, b""):
+                if not raw:
+                    break
+                line = raw.decode("utf-8", errors="replace").strip()
+                if line:
+                    low = line.lower()
+                    lvl = "ERROR" if ("error" in low or "fatal" in low) else ("WARNING" if "warn" in low else "INFO")
+                    self.log(lvl, line, source=label)
+        except Exception:
+            pass
+        finally:
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+
     def connect(
         self,
-        config: dict[str, Any],
+        config: dict[str, Any] | None,
         settings: dict[str, Any],
         routing_rules: list[dict[str, Any]],
         auto_group: list[dict[str, Any]] | None = None,
         auto_sub_id: int | None = None,
+        builtin_mode: str = "",
     ) -> dict[str, Any]:
+        b_mode = str(builtin_mode or "").strip().lower()
+        b_prof = get_builtin_profile(b_mode) if b_mode else None
+        init_cfg = config or ({"id": -1, "name": b_prof["name"], "protocol": "builtin", "address": b_prof["transport"], "port": 443} if b_prof else {})
+
         with self._lock:
             self._disconnect_locked(emit_event=False)
             self.status = "connecting"
             self.last_error = ""
-            self.active_config = config
+            self.active_builtin_mode = b_mode if b_prof else ""
+            self.active_config = init_cfg
             self.active_auto_sub_id = auto_sub_id
             self.selected_auto_node = ""
             self.active_proxy_mode = str(settings.get("proxy_mode", "system")).lower()
@@ -368,30 +399,86 @@ class CoreManager:
             self._prev_xray_down = 0
             self.emit("state", self.get_state())
 
+        helper_proc: subprocess.Popen | None = None
         try:
-            avail = self.downloader.get_status(settings)
-            core = choose_core(config, settings, avail, auto_group=auto_group, routing_rules=routing_rules)
-
             if self.active_proxy_mode == "tun" and not is_admin():
                 raise RuntimeError("TUN_NEEDS_ADMIN")
 
+            # Built-in free configless mode (MASQUE 1 / MASQUE 2 / Gool)
+            if b_prof:
+                cleanup_orphan_cores(CORES_DIR)
+                helper_port = _pick_free_port(10860)
+                helper_proc, synthetic_cfg = start_builtin_helper(
+                    b_mode,
+                    helper_port,
+                    assign_job_fn=lambda p: _assign_process_to_job(self._job_handle, p),
+                    log_fn=lambda lvl, msg: self.log(lvl, msg, source=b_prof["engine"]),
+                )
+                with self._lock:
+                    self._helper_proc = helper_proc
+                threading.Thread(
+                    target=self._drain_helper_output,
+                    args=(helper_proc, b_prof["engine"]),
+                    daemon=True,
+                ).start()
+                config = synthetic_cfg
+                self.active_config = synthetic_cfg
+                auto_group = None
+                auto_sub_id = None
+
+            avail = self.downloader.get_status(settings)
+            core = choose_core(config, settings, avail, auto_group=auto_group, routing_rules=routing_rules)
+
             custom_key = "custom_xray_path" if core == "xray" else "custom_singbox_path"
             exe_path = self.downloader.get_core_path(core, str(settings.get(custom_key) or ""))
+
+            # Direct zero-core mode: if user uses free MASQUE 1/2 or Gool without Xray/sing-box installed
+            if not exe_path and b_prof and helper_proc is not None and self.active_proxy_mode != "tun":
+                helper_port = int(config["port"])
+                with self._lock:
+                    self._proc = helper_proc
+                    self._helper_proc = None
+                    self._stop_event.clear()
+                    self.active_core = b_prof["engine"]
+                    self.active_socks_port = helper_port
+                    self.active_http_port = helper_port
+                    self.active_config_json = {"builtin_mode": b_mode, "socks_port": helper_port}
+                    self.connected_at = time.time()
+                    self.status = "connected"
+                    self._last_connect_args = {
+                        "config": config,
+                        "settings": dict(settings),
+                        "routing_rules": list(routing_rules or []),
+                        "auto_group": None,
+                        "auto_sub_id": None,
+                        "builtin_mode": b_mode,
+                    }
+                if self.active_proxy_mode == "pac":
+                    self.refresh_pac_proxy(routing_rules, settings)
+                else:
+                    bypass_str = self._build_system_bypass(str(settings.get("system_proxy_bypass") or ""), routing_rules)
+                    set_system_proxy("socks=127.0.0.1", helper_port, bypass=bypass_str)
+                    self.log("INFO", f"Windows System Proxy enabled -> socks=127.0.0.1:{helper_port}")
+                state = self.get_state()
+                self.emit("state", state)
+                return state
+
             if not exe_path:
                 raise RuntimeError(f"CORE_NOT_INSTALLED:{core}")
 
             # 1. Clean up any orphaned xray.exe / sing-box.exe left behind in HidiRay's cores folder
-            #    (e.g. from an earlier crash, UAC switch, or installer overwrite).
-            cleaned = cleanup_orphan_cores(exe_path.parent)
+            keep_helper_pid = helper_proc.pid if helper_proc is not None else None
+            cleaned = cleanup_orphan_cores(exe_path.parent, keep_pid=keep_helper_pid)
             if cleaned > 0:
                 self.log("INFO", f"Cleaned up {cleaned} stale background core process(es).", source="app")
                 time.sleep(0.28)
 
-            # 2. Ensure local SOCKS / HTTP ports are truly free (even if another VPN app like v2rayN holds 10808/10809)
+            # 2. Ensure local SOCKS / HTTP ports are truly free
+            exclude_helper = {int(config["port"])} if b_prof else set()
             req_socks = int(settings.get("socks_port", 10808))
             req_http = int(settings.get("http_port", 10809))
-            self.active_socks_port = _pick_free_port(req_socks)
-            self.active_http_port = _pick_free_port(req_http, exclude={self.active_socks_port})
+            self.active_socks_port = _pick_free_port(req_socks, exclude=exclude_helper)
+            self.active_http_port = _pick_free_port(req_http, exclude=exclude_helper | {self.active_socks_port})
             if self.active_socks_port != req_socks or self.active_http_port != req_http:
                 self.log(
                     "WARNING",
@@ -493,6 +580,7 @@ class CoreManager:
                     "routing_rules": list(routing_rules or []),
                     "auto_group": list(auto_group) if auto_group else None,
                     "auto_sub_id": auto_sub_id,
+                    "builtin_mode": b_mode,
                 }
 
             # Apply Windows System Proxy / PAC Mode / Manual / TUN
@@ -531,10 +619,21 @@ class CoreManager:
             return state
 
         except Exception as exc:
+            if helper_proc is not None:
+                try:
+                    helper_proc.terminate()
+                    helper_proc.wait(timeout=2)
+                except Exception:
+                    try:
+                        helper_proc.kill()
+                    except Exception:
+                        pass
             with self._lock:
                 self.status = "error"
                 self.last_error = str(exc)
                 self._proc = None
+                self._helper_proc = None
+                self.active_builtin_mode = ""
             clear_system_proxy()
             self.log("ERROR", f"Connection error: {exc}")
             state = self.get_state()
@@ -633,6 +732,20 @@ class CoreManager:
                 except Exception:
                     pass
             self.log("INFO", f"Stopped {self.active_core or 'core'} process.")
+
+        hproc = self._helper_proc
+        self._helper_proc = None
+        if hproc is not None:
+            try:
+                hproc.terminate()
+                hproc.wait(timeout=2.5)
+            except Exception:
+                try:
+                    hproc.kill()
+                except Exception:
+                    pass
+            self.log("INFO", "Stopped built-in tunnel engine.")
+        self.active_builtin_mode = ""
 
         if self.active_proxy_mode in ("system", "pac") or self.status == "connected":
             clear_system_proxy()

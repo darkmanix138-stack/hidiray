@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from backend import __author__, __github__, __version__
+from backend.builtin_tunnel import BUILTIN_PROFILES, get_builtin_profile
 from backend.config_builder import (
     build_singbox_config,
     build_xray_config,
@@ -187,6 +188,7 @@ class HidiRayApp:
             "configs": self.db.list_configs(),
             "routing_rules": self.db.list_routing_rules(),
             "cores": self.downloader.get_status(settings),
+            "builtin_profiles": list(BUILTIN_PROFILES.values()),
             "logs": self.core.get_logs(250),
         }
 
@@ -195,9 +197,23 @@ class HidiRayApp:
         config_id: int | None = None,
         sub_id: int | None = None,
         auto_mode: bool | None = None,
+        builtin_mode: str | None = None,
     ) -> dict[str, Any]:
         settings = self.db.get_settings()
         rules = self.db.list_routing_rules()
+
+        # Built-in free configless mode (MASQUE 1 / MASQUE 2 / Gool)
+        explicit_builtin = str(builtin_mode).strip().lower() if builtin_mode is not None else None
+        if explicit_builtin is not None:
+            if explicit_builtin and get_builtin_profile(explicit_builtin):
+                self.db.update_settings({"selected_builtin_mode": explicit_builtin})
+                return self.core.connect(None, settings, routing_rules=rules, builtin_mode=explicit_builtin)
+            else:
+                self.db.update_settings({"selected_builtin_mode": ""})
+        elif config_id is None and sub_id is None and not auto_mode:
+            saved_builtin = str(settings.get("selected_builtin_mode") or "").strip().lower()
+            if saved_builtin and get_builtin_profile(saved_builtin):
+                return self.core.connect(None, settings, routing_rules=rules, builtin_mode=saved_builtin)
 
         use_auto = bool(settings.get("auto_select_mode")) if auto_mode is None else bool(auto_mode)
         target_sub_id = sub_id if sub_id is not None else settings.get("selected_sub_id")
@@ -242,6 +258,7 @@ class HidiRayApp:
         self.db.update_settings({
             "selected_config_id": chosen_cfg["id"],
             "selected_sub_id": chosen_cfg.get("sub_id") if not use_auto else target_sub_id,
+            "selected_builtin_mode": "",
             "auto_select_mode": use_auto,
         })
         return self.core.connect(
@@ -590,11 +607,12 @@ def _make_handler(app: HidiRayApp):
                     direction = "ltr" if lang == "en" else "rtl"
                     raw_theme = str(st.get("theme") or "midnight").lower()
                     alias = {
-                        "dark": "emerald", "matrix": "emerald", "cyber": "neon",
-                        "ocean": "midnight", "nord": "midnight", "light": "cloud", "sunset_vpn": "sunset",
+                        "dark": "emerald", "matrix": "emerald", "cyber": "cyber_neon",
+                        "ocean": "midnight", "nord": "midnight", "light": "cloud",
+                        "sunset": "volcanic", "sunset_vpn": "volcanic",
                     }
                     theme = alias.get(raw_theme, raw_theme)
-                    if theme not in ("midnight", "venom", "neon", "emerald", "sunset", "galaxy", "amoled", "cloud"):
+                    if theme not in ("midnight", "cyber_neon", "volcanic", "venom", "neon", "emerald", "galaxy", "amoled", "cloud"):
                         theme = "midnight"
                     lite_attr = ' class="lite-mode"' if st.get("lite_mode") else ""
                     html_txt = data.decode("utf-8")
@@ -765,6 +783,7 @@ def _make_handler(app: HidiRayApp):
                         config_id=body.get("config_id"),
                         sub_id=body.get("sub_id"),
                         auto_mode=body.get("auto_mode"),
+                        builtin_mode=body.get("builtin_mode"),
                     )
                     self._send_json(state)
                     return

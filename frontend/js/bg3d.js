@@ -256,13 +256,15 @@
       ctx.clearRect(0, 0, this.w, this.h);
 
       switch (this.theme) {
+        case "cyber_neon": this._sceneCyberNeon(ctx); break;
+        case "volcanic":
+        case "sunset":
+        case "sunset_vpn": this._sceneVolcanic(ctx);  break;
         case "venom":      this._sceneVenom(ctx);     break;
         case "midnight":   this._sceneMidnight(ctx);  break;
         case "neon":       this._sceneNeon(ctx);      break;
         case "cloud":      this._sceneCloud(ctx);     break;
         case "emerald":    this._sceneEmerald(ctx);   break;
-        case "sunset":
-        case "sunset_vpn": this._sceneSunsetVpn(ctx); break;
         case "galaxy":     this._sceneGalaxy(ctx);    break;
         case "amoled":     this._sceneAmoled(ctx);    break;
         default:           this._sceneMidnight(ctx);  break;
@@ -1143,48 +1145,120 @@
       }
     }
 
-    /* 15. SUNSET VPN (#1A1114 / #F97316 / #EC4899): Glowing 3D Sunset Orb + Warm Perspective Waves */
-    _sceneSunsetVpn(ctx) {
-      const cx = this.w * 0.5 + this.mx * 28;
-      const sunY = this.h * 0.34 + this.my * 18;
-      const sunR = Math.min(this.w, this.h) * 0.2;
+    /* 15. CYBER NEON (#0D0F14 / #19F5C2 / #F43F8E / #8B5CF6): Dual Neon Oscilloscope Waves + Cyber Grid */
+    _sceneCyberNeon(ctx) {
+      const cx = this.w * 0.5 + this.mx * 34;
+      const cy = this.h * 0.48 + this.my * 22;
 
-      // Glowing sunset sun gradient
-      const sun = ctx.createRadialGradient(cx, sunY, sunR * 0.1, cx, sunY, sunR * 2.2);
-      sun.addColorStop(0, "rgba(249, 115, 22, 0.34)");
-      sun.addColorStop(0.42, "rgba(236, 72, 153, 0.18)");
-      sun.addColorStop(1, "transparent");
-      ctx.fillStyle = sun;
+      // Ambient mint-cyan & neon-pink corner glows
+      const g1 = ctx.createRadialGradient(this.w * 0.22, this.h * 0.24, 15, this.w * 0.22, this.h * 0.24, Math.min(this.w, this.h) * 0.58);
+      g1.addColorStop(0, "rgba(25, 245, 194, 0.2)");
+      g1.addColorStop(1, "transparent");
+      ctx.fillStyle = g1;
       ctx.fillRect(0, 0, this.w, this.h);
 
-      // Perspective synth-horizon wave grid
-      const rows = 9;
-      for (let r = 0; r < rows; r++) {
-        const z = 90 + r * 85 - ((this.t * 40) % 85);
-        const alpha = Math.max(0.06, 0.38 - r * 0.036);
+      const g2 = ctx.createRadialGradient(this.w * 0.8, this.h * 0.72, 15, this.w * 0.8, this.h * 0.72, Math.min(this.w, this.h) * 0.54);
+      g2.addColorStop(0, "rgba(244, 63, 142, 0.18)");
+      g2.addColorStop(1, "transparent");
+      ctx.fillStyle = g2;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      // Perspective cyber matrix floor lines
+      for (let r = 0; r < 8; r++) {
+        const z = 80 + r * 92 - ((this.t * 42) % 92);
+        const alpha = Math.max(0.05, 0.26 - r * 0.028);
         ctx.beginPath();
-        for (let x = -680; x <= 680; x += 68) {
-          const waveY = 175 + Math.sin(x * 0.01 + this.t * 1.3 + r * 0.5) * 14;
-          const [px, py] = this._proj(x - this.mx * 55, waveY, z, 460, cx, this.h * 0.52);
-          if (x === -680) ctx.moveTo(px, py);
+        for (let x = -720; x <= 720; x += 90) {
+          const [px, py] = this._proj(x - this.mx * 45, 210, z, 460, cx, cy);
+          if (x === -720) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         }
-        ctx.strokeStyle = r % 2 === 0
-          ? `rgba(249, 115, 22, ${alpha.toFixed(2)})`
-          : `rgba(236, 72, 153, ${alpha.toFixed(2)})`;
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = r % 2 === 0 ? `rgba(25, 245, 194, ${alpha.toFixed(2)})` : `rgba(139, 92, 246, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = 1.1;
         ctx.stroke();
       }
 
-      // Floating warm sunset embers
-      for (const s of this.particles.slice(0, 65)) {
-        const yOff = ((s.y - this.t * 28 * s.speed + 480) % 960) - 480;
-        const [px, py, sc] = this._proj(s.x - this.mx * 40, yOff, s.z + 150, 520, cx, this.h * 0.5);
-        ctx.fillStyle = s.hue > 0.5
-          ? `rgba(249, 115, 22, ${(sc * 0.68).toFixed(2)})`
-          : `rgba(236, 72, 153, ${(sc * 0.65).toFixed(2)})`;
+      // Dual neon-mint & hot-pink flowing analytics ribbons
+      const waves = [
+        { color: "rgba(25, 245, 194, 0.52)", glow: "rgba(25, 245, 194, 0.18)", freq: 0.0085, spd: 1.5, amp: 52, off: 0 },
+        { color: "rgba(244, 63, 142, 0.48)", glow: "rgba(244, 63, 142, 0.16)", freq: 0.0072, spd: -1.25, amp: 44, off: 1.8 },
+        { color: "rgba(139, 92, 246, 0.36)", glow: "rgba(139, 92, 246, 0.12)", freq: 0.011, spd: 0.9, amp: 28, off: 3.1 },
+      ];
+      for (const wv of waves) {
         ctx.beginPath();
-        ctx.arc(px, py, Math.max(1, s.r * sc * 1.25), 0, Math.PI * 2);
+        for (let x = 0; x <= this.w; x += 22) {
+          const y = cy + Math.sin(x * wv.freq + this.t * wv.spd + wv.off) * wv.amp + Math.cos(x * 0.004 - this.t * 0.8) * 18;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = wv.glow;
+        ctx.lineWidth = 8;
+        ctx.stroke();
+        ctx.strokeStyle = wv.color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // Floating glowing data sparks
+      for (const s of this.particles.slice(0, 62)) {
+        const [px, py, sc] = this._proj(s.x - this.mx * 40, s.y - this.my * 28, ((s.z - this.t * 36 * s.speed) % 860 + 860) % 860 + 60, 520, cx, cy);
+        ctx.fillStyle = s.hue < 0.45
+          ? `rgba(25, 245, 194, ${(sc * 0.72).toFixed(2)})`
+          : s.hue < 0.8
+          ? `rgba(244, 63, 142, ${(sc * 0.68).toFixed(2)})`
+          : `rgba(139, 92, 246, ${(sc * 0.65).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1, s.r * sc * 1.2), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    /* 16. VOLCANIC AMBER (#0F0E11 / #F59E0B / #EA580C / #D97706): Molten Hex Caldera + Rising Amber Embers */
+    _sceneVolcanic(ctx) {
+      const cx = this.w * 0.5 + this.mx * 30;
+      const cy = this.h * 0.5 + this.my * 22;
+      const R = Math.min(this.w, this.h) * 0.36;
+
+      // Deep molten amber-gold core glow
+      const magma = ctx.createRadialGradient(cx, cy * 1.15, R * 0.08, cx, cy * 1.15, R * 1.9);
+      magma.addColorStop(0, "rgba(245, 158, 11, 0.28)");
+      magma.addColorStop(0.45, "rgba(234, 88, 12, 0.14)");
+      magma.addColorStop(1, "transparent");
+      ctx.fillStyle = magma;
+      ctx.fillRect(0, 0, this.w, this.h);
+
+      // Rotating 3D obsidian-amber hexagonal caldera rings
+      for (let layer = 0; layer < 4; layer++) {
+        const rad = R * (0.42 + layer * 0.24);
+        const rot = this.t * (0.18 - layer * 0.03) * (layer % 2 ? -1 : 1);
+        const tilt = 0.52 + this.my * 0.25;
+        ctx.beginPath();
+        for (let i = 0; i <= 6; i++) {
+          const a = (i / 6) * Math.PI * 2 + rot;
+          const [rx, ry, rz] = this._rot3D(Math.cos(a) * rad, Math.sin(a) * rad, layer * 28 - 40, tilt, this.mx * 0.32);
+          const [px, py] = this._proj(rx, ry, rz + 200, 560, cx, cy);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = layer % 2 === 0 ? "rgba(245, 158, 11, 0.38)" : "rgba(234, 88, 12, 0.28)";
+        ctx.lineWidth = layer === 0 ? 1.8 : 1.15;
+        ctx.stroke();
+      }
+
+      // Floating obsidian-gold geometric shards
+      for (const sh of this.shapes.slice(0, 8)) {
+        this._drawPoly(ctx, sh, "octa", "rgba(245, 158, 11, 0.3)", "rgba(217, 119, 6, 0.07)", "rgba(253, 248, 243, 0.5)");
+      }
+
+      // Rising glowing volcanic embers
+      for (const s of this.particles.slice(0, 75)) {
+        const yOff = ((s.y - this.t * 34 * s.speed + 480) % 960) - 480;
+        const [px, py, sc] = this._proj(s.x - this.mx * 40, yOff, s.z + 150, 520, cx, cy);
+        ctx.fillStyle = s.hue > 0.45
+          ? `rgba(245, 158, 11, ${(sc * 0.78).toFixed(2)})`
+          : `rgba(234, 88, 12, ${(sc * 0.72).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1, s.r * sc * 1.3), 0, Math.PI * 2);
         ctx.fill();
       }
     }

@@ -27,13 +27,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Download & validate Iran geoip.dat and geosite.dat
+      - name: Download & validate Iran geoip.dat, geosite.dat, usque & warp-plus
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path "data\assets" | Out-Null
+          New-Item -ItemType Directory -Force -Path "data\assets", "data\cores" | Out-Null
           Invoke-WebRequest -Uri "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geoip.dat" -OutFile "data\assets\geoip.dat"
           Invoke-WebRequest -Uri "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat" -OutFile "data\assets\geosite.dat"
           python -c "from pathlib import Path; from backend.config_builder import scan_geodat_codes; gi = scan_geodat_codes(Path('data/assets/geoip.dat')); gs = scan_geodat_codes(Path('data/assets/geosite.dat')); assert 'IR' in gi and 'IR' in gs, f'Missing IR code: {len(gi)}, {len(gs)}'; print('Geo assets verified OK:', len(gi), len(gs))"
+          python -c "from backend.builtin_tunnel import ensure_helper_binary; u = ensure_helper_binary('usque', lambda l,m: print(m)); w = ensure_helper_binary('warp-plus', lambda l,m: print(m)); print('Built-in engines OK:', u, w)"
 
       - name: Build Windows executables
         shell: pwsh
@@ -86,6 +87,28 @@ jobs:
           curl -fSL "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geoip.dat" -o android/app/src/main/assets/geo/geoip.dat
           curl -fSL "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat" -o android/app/src/main/assets/geo/geosite.dat
           ls -lh android/app/src/main/assets/geo/
+
+      - name: Download built-in MASQUE (usque) and Gool (warp-plus) engines for Android
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a /tmp/hrbins
+          curl -fSL "https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_android_arm64.zip" -o /tmp/hrbins/usque_arm64.zip
+          unzip -o /tmp/hrbins/usque_arm64.zip -d /tmp/hrbins/u64
+          cp "$(find /tmp/hrbins/u64 -type f -size +500k | head -n1)" android/app/src/main/jniLibs/arm64-v8a/libusque.so
+
+          curl -fSL "https://github.com/bepass-org/warp-plus/releases/download/v1.2.6/warp-plus_android-arm64.zip" -o /tmp/hrbins/warp_arm64.zip
+          unzip -o /tmp/hrbins/warp_arm64.zip -d /tmp/hrbins/w64
+          cp "$(find /tmp/hrbins/w64 -type f -size +500k | head -n1)" android/app/src/main/jniLibs/arm64-v8a/libwarpplus.so
+
+          curl -fSL "https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_linux_armv7.zip" -o /tmp/hrbins/usque_armv7.zip
+          unzip -o /tmp/hrbins/usque_armv7.zip -d /tmp/hrbins/u32
+          cp "$(find /tmp/hrbins/u32 -type f -size +500k | head -n1)" android/app/src/main/jniLibs/armeabi-v7a/libusque.so
+
+          curl -fSL "https://github.com/bepass-org/warp-plus/releases/download/v1.2.6/warp-plus_linux-arm7.zip" -o /tmp/hrbins/warp_armv7.zip
+          unzip -o /tmp/hrbins/warp_armv7.zip -d /tmp/hrbins/w32
+          cp "$(find /tmp/hrbins/w32 -type f -size +500k | head -n1)" android/app/src/main/jniLibs/armeabi-v7a/libwarpplus.so
+
+          chmod +x android/app/src/main/jniLibs/arm64-v8a/*.so android/app/src/main/jniLibs/armeabi-v7a/*.so
+          ls -lh android/app/src/main/jniLibs/arm64-v8a/ android/app/src/main/jniLibs/armeabi-v7a/
 
       - name: Generate Android release keystore (v1 + v2 signing)
         run: |
@@ -158,10 +181,10 @@ jobs:
             - **`HidiRay-Android-Universal.apk`** — نسخه همگانی؛ مناسب برای کسانی که نمی‌دانند گوشیشان جدید است یا قدیمی *(روی همه گوشی‌ها نصب می‌شود)*
 
             ### ✨ امکانات این نسخه
-            - نسخه **اندروید** با موتور Xray داخلی، عبور مستقیم سایت‌های ایرانی، منوی پایین بزرگ و واضح، پشتیبانی کامل دوزبانه و راه‌اندازی فوری بدون تغییر ناگهانی زبان
-            - نسخه **ویندوز** با پشتیبانی از کوچک‌سازی عرضی فوق‌فشرده پنجره (تا ۳۴۰ پیکسل) و رابط کاربری واکنش‌گرا
-            - ۸ تم کاملاً متمایز با پس‌زمینه سه‌بعدی شفاف و هاله چندلایه متحرک دور دکمه اتصال
-            - دسترسی سریع به کانفیگ‌ها و اشتراک‌ها، حالت PAC ایران و حالت سبک
+            - **اتصال رایگان بدون نیاز به کانفیگ** در ویندوز و اندروید با ۳ موتور داخلی: **MASQUE 1** *(HTTP/3)*، **MASQUE 2** *(HTTP/2 TCP)* و **Gool** *(WARP-in-WARP)*
+            - ۲ تم جدید با پس‌زمینه سه‌بعدی اختصاصی: **Cyber Neon** و **Volcanic Amber** *(مجموع ۹ تم کاملاً متمایز)*
+            - **مرتب‌سازی خودکار پینگ** از سریع‌ترین به ضعیف‌ترین در ویندوز و اندروید + جستجو و دسترسی فوری به کانفیگ‌ها در صفحه اصلی
+            - رابط کاربری تمیزتر با حالت‌های **پروکسی سیستم**، **PAC ایران** و **TUN** + سازگاری کامل دکمه اتصال در پنجره‌های باریک ویندوز
           files: |
             release-files/HidiRay-Setup.exe
             release-files/HidiRay.exe

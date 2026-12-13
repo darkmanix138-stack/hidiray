@@ -614,18 +614,24 @@ class TestDatabaseAndServer(unittest.TestCase):
                     with urllib.request.urlopen(r, timeout=10) as resp:
                         return resp.status, json.loads(resp.read().decode())
 
-                # Bootstrap exposes version 2.0.1, groups, update
+                # Bootstrap exposes version 2.1.0, groups, update, builtin_profiles
                 st, boot = req("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                self.assertEqual(boot["version"], "2.0.1")
+                self.assertEqual(boot["version"], "2.1.0")
                 self.assertIn("groups", boot)
                 self.assertIn("update", boot)
+                self.assertIn("builtin_profiles", boot)
+                b_ids = [p["id"] for p in boot["builtin_profiles"]]
+                self.assertEqual(b_ids, ["masque1", "masque2", "gool"])
 
-                # Verify zero-flash server-side English HTML injection
-                req("PUT", "/api/settings", {"language": "en", "theme": "neon"})
+                # Verify zero-flash server-side English HTML injection & sunset -> volcanic migration
+                req("PUT", "/api/settings", {"language": "en", "theme": "cyber_neon"})
                 idx_html = urllib.request.urlopen(f"{base}/", timeout=5).read().decode("utf-8")
-                self.assertIn('<html lang="en" dir="ltr" data-theme="neon">', idx_html)
+                self.assertIn('<html lang="en" dir="ltr" data-theme="cyber_neon">', idx_html)
                 self.assertIn('window.__INIT_LANG="en"', idx_html)
+                req("PUT", "/api/settings", {"language": "fa", "theme": "sunset"})
+                idx_mig = urllib.request.urlopen(f"{base}/", timeout=5).read().decode("utf-8")
+                self.assertIn('data-theme="volcanic"', idx_mig)
                 req("PUT", "/api/settings", {"language": "fa", "theme": "midnight"})
 
                 # Create custom group

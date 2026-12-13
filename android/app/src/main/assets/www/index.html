@@ -11,7 +11,8 @@
     window.__INIT_BOOT = b;
     var st = (b && b.settings) || {};
     var lang = st.language === "en" ? "en" : "fa";
-    var th = st.theme || "midnight";
+    var rawTh = st.theme || "midnight";
+    var th = (rawTh === "sunset" || rawTh === "sunset_vpn") ? "volcanic" : rawTh;
     var r = document.documentElement;
     r.lang = lang;
     r.dir = lang === "fa" ? "rtl" : "ltr";
@@ -28,6 +29,20 @@
   --accent: #3B82F6; --accent-2: #6366F1; --accent-deep: #2563EB;
   --accent-soft: rgba(59,130,246,.22); --accent-glow: rgba(59,130,246,.52);
   --danger: #EF4444; --amber: #F59E0B;
+}
+html[data-theme="cyber_neon"] {
+  --bg: #0D0F14; --surface: #14171F; --surface-2: #1C202B; --input: #0B0D12;
+  --border: rgba(25,245,194,.22); --border-strong: rgba(25,245,194,.52);
+  --text: #F8FAFC; --muted: #8B94A8;
+  --accent: #19F5C2; --accent-2: #F43F8E; --accent-deep: #0D9488;
+  --accent-soft: rgba(25,245,194,.18); --accent-glow: rgba(25,245,194,.56);
+}
+html[data-theme="volcanic"] {
+  --bg: #0F0E11; --surface: #1C191D; --surface-2: #2A242B; --input: #141116;
+  --border: rgba(245,158,11,.24); --border-strong: rgba(245,158,11,.55);
+  --text: #FDF8F3; --muted: #B8A89E;
+  --accent: #F59E0B; --accent-2: #EA580C; --accent-deep: #D97706;
+  --accent-soft: rgba(245,158,11,.2); --accent-glow: rgba(234,88,12,.56);
 }
 html[data-theme="venom"] {
   --bg: #050309; --surface: #110B19; --surface-2: #1B1228; --input: #08050E;
@@ -49,13 +64,6 @@ html[data-theme="emerald"] {
   --text: #D1FAE5; --muted: #86B8A4;
   --accent: #10B981; --accent-2: #34D399; --accent-deep: #059669;
   --accent-soft: rgba(16,185,129,.22); --accent-glow: rgba(16,185,129,.5);
-}
-html[data-theme="sunset"] {
-  --bg: #1A1114; --surface: #2A1B20; --surface-2: #38252C; --input: #1E1317;
-  --border: #45303A; --border-strong: rgba(249,115,22,.5);
-  --text: #FEF3F2; --muted: #C4A3A8;
-  --accent: #F97316; --accent-2: #EC4899; --accent-deep: #EA580C;
-  --accent-soft: rgba(249,115,22,.24); --accent-glow: rgba(249,115,22,.54);
 }
 html[data-theme="galaxy"] {
   --bg: #060618; --surface: #121133; --surface-2: #1B1947; --input: #0A0920;
@@ -93,11 +101,23 @@ canvas#bg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; 
 .card { background: color-mix(in srgb, var(--surface) 58%, transparent); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 16px; padding: 14px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; border-radius: 10px; border: 1px solid transparent; font-weight: 700; font-size: 12.5px; cursor: pointer; color: var(--text); background: var(--surface-2); }
 .btn-p { background: linear-gradient(135deg, var(--accent), var(--accent-deep)); color: #fff; box-shadow: 0 3px 14px var(--accent-soft); }
+html[data-theme="cyber_neon"] .btn-p, html[data-theme="volcanic"] .btn-p { color: #0B0D12; }
 .btn-s { background: color-mix(in srgb, var(--surface-2) 82%, transparent); border-color: var(--border); }
 .btn-d { background: rgba(239,68,68,.16); color: var(--danger); border-color: rgba(239,68,68,.35); }
 .btn-sm { padding: 6px 10px; font-size: 11.5px; border-radius: 8px; }
 .input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--input) 88%, transparent); color: var(--text); font-size: 13px; outline: none; }
 .input:focus { border-color: var(--accent); }
+/* Free Configless Built-In Modes Strip */
+.free-box { display: flex; flex-direction: column; gap: 8px; }
+.free-head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 800; }
+.free-tag { font-size: 10.5px; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border-strong); }
+.free-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.free-btn { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 6px; border-radius: 12px; border: 1.5px solid var(--border); background: color-mix(in srgb, var(--surface-2) 72%, transparent); color: var(--text); cursor: pointer; transition: all .18s ease; }
+.free-btn:active { transform: scale(.95); }
+.free-btn strong { font-size: 12.5px; font-weight: 800; }
+.free-btn span { font-size: 10px; color: var(--muted); }
+.free-btn.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 18px var(--accent-soft); }
+.free-btn.active strong { color: var(--accent); }
 /* Multi-Layer Orbital Connect Shield */
 .hero { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px 14px; }
 .stage { position: relative; width: 204px; height: 204px; display: flex; align-items: center; justify-content: center; }
@@ -114,6 +134,7 @@ canvas#bg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; 
 .pwr { width: 148px; height: 148px; border-radius: 50%; border: 2px solid var(--border-strong); background: linear-gradient(160deg, var(--surface-2), var(--input)); color: var(--text); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-weight: 800; font-size: 14px; cursor: pointer; position: relative; z-index: 2; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.4); transition: transform .2s; }
 .pwr:active { transform: scale(.95); }
 .pwr.connected { border-color: rgba(255,255,255,.45); background: radial-gradient(circle at 30% 24%, color-mix(in srgb, var(--accent) 85%, #fff), var(--accent) 45%, var(--accent-deep)); color: #fff; box-shadow: 0 0 0 6px var(--accent-soft), 0 0 40px var(--accent-glow); }
+html[data-theme="cyber_neon"] .pwr.connected, html[data-theme="volcanic"] .pwr.connected { color: #0B0D12; }
 .pwr.connecting { border-color: var(--amber); color: var(--amber); }
 @keyframes spCW { to { transform: rotate(360deg); } }
 @keyframes spCCW { to { transform: rotate(-360deg); } }
@@ -138,10 +159,10 @@ canvas#bg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; 
 .ping-g { background: rgba(34,197,94,.18); color: #22c55e; }
 .ping-y { background: rgba(245,158,11,.18); color: #f59e0b; }
 .ping-r { background: rgba(239,68,68,.18); color: #ef4444; }
-.orbs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 6px; margin-top: 8px; }
+.orbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 8px; margin-top: 10px; }
 .orb-item { display: flex; flex-direction: column; align-items: center; gap: 6px; border: none; background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; cursor: pointer; }
 .orb-item.active { color: var(--accent); }
-.orb { width: 46px; height: 46px; border-radius: 50%; border: 2px solid rgba(255,255,255,.45); background: radial-gradient(circle at 28% 24%, var(--c2), var(--c3) 52%, var(--c1)); box-shadow: 0 4px 14px var(--cg); display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 900; }
+.orb { width: 48px; height: 48px; border-radius: 50%; border: 2px solid rgba(255,255,255,.45); background: radial-gradient(circle at 28% 24%, var(--c2), var(--c3) 52%, var(--c1)); box-shadow: 0 4px 14px var(--cg); display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 900; }
 .orb-item.active .orb { border-color: #fff; box-shadow: 0 0 0 3px var(--accent), 0 0 18px var(--accent-glow); }
 /* Enlarged, High-Visibility Bottom Navigation Bar */
 .bnav {
@@ -233,10 +254,11 @@ html.lite *, html.lite *::before, html.lite *::after { backdrop-filter: none !im
 <script>
 const THEMES = [
   { id:"midnight", fa:"سپر نیمه‌شب", en:"Midnight Shield", c1:"#0b1020", c2:"#60a5fa", c3:"#3b82f6", cg:"rgba(59,130,246,.6)" },
+  { id:"cyber_neon", fa:"سایبر نئون", en:"Cyber Neon", c1:"#0d0f14", c2:"#19f5c2", c3:"#f43f8e", cg:"rgba(25,245,194,.62)" },
+  { id:"volcanic", fa:"کهربای آتشفشانی", en:"Volcanic Amber", c1:"#0f0e11", c2:"#f59e0b", c3:"#ea580c", cg:"rgba(245,158,11,.62)" },
   { id:"venom", fa:"ونوم", en:"Venom", c1:"#090610", c2:"#f8fafc", c3:"#ff2e63", cg:"rgba(255,46,99,.7)" },
   { id:"neon", fa:"تونل نئون", en:"Neon Tunnel", c1:"#0a0a0f", c2:"#06b6d4", c3:"#a855f7", cg:"rgba(168,85,247,.65)" },
   { id:"emerald", fa:"نگهبان زمرد", en:"Emerald Guard", c1:"#0c1512", c2:"#34d399", c3:"#10b981", cg:"rgba(16,185,129,.6)" },
-  { id:"sunset", fa:"غروب", en:"Sunset", c1:"#1a1114", c2:"#f97316", c3:"#ec4899", cg:"rgba(249,115,22,.62)" },
   { id:"galaxy", fa:"کهکشان", en:"Galaxy", c1:"#060618", c2:"#c7d2fe", c3:"#818cf8", cg:"rgba(129,140,248,.6)" },
   { id:"amoled", fa:"فضایی OLED", en:"OLED Space", c1:"#000000", c2:"#2dd4bf", c3:"#0f172a", cg:"rgba(45,212,191,.62)" },
   { id:"cloud", fa:"ابر روشن", en:"Clean Cloud", c1:"#2563eb", c2:"#ffffff", c3:"#0ea5e9", cg:"rgba(37,99,235,.48)" }
@@ -252,7 +274,9 @@ const DICT = {
     del:"حذف", refresh:"بروزرسانی", creator:"ساخته‌شده توسط",
     pasteHint:"لینک اشتراک یا کانفیگ را اینجا جای‌گذاری کنید...",
     clipEmpty:"کلیپ‌بورد خالی است", newVer:"🚀 نسخه جدید",
-    download:"دانلود", noReach:"پاسخی دریافت نشد"
+    download:"دانلود", noReach:"پاسخی دریافت نشد",
+    freeTitle:"اتصال رایگان بدون کانفیگ", freeTag:"رایگان",
+    quickCfgs:"دسترسی سریع کانفیگ‌ها", searchHint:"جستجوی سریع کانفیگ..."
   },
   en: {
     home:"Dashboard", configs:"Configs", subs:"Subscriptions", settings:"Settings",
@@ -264,16 +288,20 @@ const DICT = {
     del:"Delete", refresh:"Refresh", creator:"Created by",
     pasteHint:"Paste subscription link or config...",
     clipEmpty:"Clipboard is empty", newVer:"🚀 New version",
-    download:"Download", noReach:"No reachable servers"
+    download:"Download", noReach:"No reachable servers",
+    freeTitle:"Free No-Config Connect", freeTag:"FREE",
+    quickCfgs:"Quick Configs", searchHint:"Quick search configs..."
   }
 };
 const B = window.AndroidBridge;
-let S = { view:"home", cfgTab:"manual", version:"2.0.1", author:"DarkManix", github:"https://github.com/darkmanix138-stack/hidiray", state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0}, settings:{theme:"midnight",language:"fa",bypass_iran:true,lite_mode:false}, configs:[], subscriptions:[], groups:[], update:null };
+let S = { view:"home", cfgTab:"manual", homeSearch:"", version:"2.1.0", author:"DarkManix", github:"https://github.com/darkmanix138-stack/hidiray", state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0,active_builtin_mode:""}, settings:{theme:"midnight",language:"fa",bypass_iran:true,lite_mode:false,selected_builtin_mode:""}, configs:[], subscriptions:[], groups:[], update:null };
 function L() { return S.settings.language === "en" ? "en" : "fa"; }
 function T(k) { return (DICT[L()] && DICT[L()][k]) || k; }
 function esc(s) { return String(s||"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[m])); }
 function fmtSpd(b) { b = Number(b)||0; if(b<1024) return b+" B/s"; if(b<1048576) return (b/1024).toFixed(1)+" KB/s"; return (b/1048576).toFixed(2)+" MB/s"; }
 function fmtTime(sec) { sec=Math.max(0,sec|0); const h=String(sec/3600|0).padStart(2,"0"), m=String((sec%3600)/60|0).padStart(2,"0"), s=String(sec%60).padStart(2,"0"); return `${h}:${m}:${s}`; }
+function pingScore(c) { const p = Number(c.tcp_ping)||0; return p > 0 ? p : (p === 0 ? 500000 : 999999); }
+function sortByPing(arr) { return arr.slice().sort((a,b) => pingScore(a) - pingScore(b)); }
 function pingBadge(ms) { if(!ms) return ""; if(ms<0) return `<span class="ping ping-r">${esc(T("pingErr"))}</span>`; const c = ms<180?"ping-g":ms<450?"ping-y":"ping-r"; return `<span class="ping ${c}">${ms} ms</span>`; }
 let toastT;
 function toast(msg) { const el=document.getElementById("toast"); el.textContent=msg; el.classList.add("show"); clearTimeout(toastT); toastT=setTimeout(()=>el.classList.remove("show"), 2600); }
@@ -292,13 +320,24 @@ function drawBg() {
   const g=ctx.createRadialGradient(cx,cy,R*.08,cx,cy,R*1.65);
   g.addColorStop(0, tm.cg); g.addColorStop(.6, "rgba(0,0,0,0)"); g.addColorStop(1, "transparent");
   ctx.fillStyle=g; ctx.fillRect(0,0,bw,bh);
+  if(S.settings.theme==="cyber_neon") {
+    for(let w=0;w<2;w++) {
+      ctx.beginPath();
+      for(let x=0;x<=bw;x+=14) {
+        const y = cy + Math.sin(x*.012 + bt*(w?1.7:-1.3) + w*2)*46 + Math.cos(x*.025 - bt)*18;
+        if(x===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      }
+      ctx.strokeStyle = w===0 ? "#19f5c2" : "#f43f8e";
+      ctx.lineWidth = 2.4; ctx.globalAlpha = .48; ctx.stroke();
+    }
+  }
   for(let k=0;k<6;k++) {
     const z=((k*120-(bt*75))%720+720)%720+60, d=1-z/780, rad=R*(420/(z+300));
     ctx.beginPath();
-    const sides = S.settings.theme==="neon"?8:S.settings.theme==="emerald"?6:28;
+    const sides = (S.settings.theme==="volcanic"||S.settings.theme==="emerald")?6:S.settings.theme==="neon"?8:28;
     for(let i=0;i<=sides;i++) {
       const a=(i/sides)*Math.PI*2 + bt*(k%2?.25:-.2) + k*.25;
-      const x=cx+Math.cos(a)*rad, y=cy+Math.sin(a)*rad*(S.settings.theme==="sunset"?.52:1);
+      const x=cx+Math.cos(a)*rad, y=cy+Math.sin(a)*rad;
       if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
     }
     ctx.strokeStyle = k%2===0 ? tm.c3 : tm.c2;
@@ -324,7 +363,10 @@ function loopBg(now) {
 }
 
 function applyThemeAndLang() {
-  const th = THEMES.some(x=>x.id===S.settings.theme) ? S.settings.theme : "midnight";
+  let rawTh = S.settings.theme || "midnight";
+  if(rawTh === "sunset" || rawTh === "sunset_vpn") rawTh = "volcanic";
+  const th = THEMES.some(x=>x.id===rawTh) ? rawTh : "midnight";
+  S.settings.theme = th;
   document.documentElement.setAttribute("data-theme", th);
   document.documentElement.lang = L();
   document.documentElement.dir = L()==="fa" ? "rtl" : "ltr";
@@ -366,10 +408,26 @@ function render() {
 
 function renderHome(v) {
   const st = S.state.status || "disconnected", isOn = st==="connected", isBusy = st==="connecting";
+  const activeB = (isOn || isBusy) ? (S.state.active_builtin_mode || "") : (S.settings.selected_builtin_mode || "");
   const sel = getSelectedCfg();
   const lbl = isOn ? T("disconnect") : isBusy ? T("connecting") : T("connect");
-  const topList = S.configs.slice().sort((a,b)=>(a.tcp_ping>0?a.tcp_ping:99999)-(b.tcp_ping>0?b.tcp_ping:99999)).slice(0,5);
+  const q = (S.homeSearch || "").trim().toLowerCase();
+  const sorted = sortByPing(S.configs).filter(c => !q || (c.name||"").toLowerCase().includes(q) || (c.address||"").toLowerCase().includes(q));
+  const quickList = sorted.slice(0, 12);
+  const activeName = activeB==="masque1" ? "MASQUE 1" : activeB==="masque2" ? "MASQUE 2" : activeB==="gool" ? "Gool" : (sel ? sel.name : T("noCfg"));
+  const activeSub = activeB==="masque1" ? "HTTP/3 QUIC • FREE" : activeB==="masque2" ? "HTTP/2 TCP • FREE" : activeB==="gool" ? "WARP-in-WARP • FREE" : (sel ? `${sel.protocol.toUpperCase()} • ${sel.address}:${sel.port}` : "—");
   v.innerHTML = `
+    <section class="card free-box">
+      <div class="free-head">
+        <span>⚡ ${T("freeTitle")}</span>
+        <span class="free-tag">${T("freeTag")}</span>
+      </div>
+      <div class="free-grid">
+        <button class="free-btn ${activeB==="masque1"?"active":""}" data-builtin="masque1"><strong>MASQUE 1</strong><span>HTTP/3</span></button>
+        <button class="free-btn ${activeB==="masque2"?"active":""}" data-builtin="masque2"><strong>MASQUE 2</strong><span>HTTP/2</span></button>
+        <button class="free-btn ${activeB==="gool"?"active":""}" data-builtin="gool"><strong>Gool</strong><span>WARP+</span></button>
+      </div>
+    </section>
     <section class="card hero">
       <div class="stage ${isOn?"on":""}">
         <div class="fx"><div class="fx-w"></div><div class="fx-w w2"></div><div class="fx-o"></div><div class="fx-i"></div><div class="fx-t"><span class="fx-sp a"></span><span class="fx-sp b"></span></div></div>
@@ -386,23 +444,24 @@ function renderHome(v) {
       </div>
       <div class="row" style="width:100%;margin:0">
         <div class="row-info">
-          <div class="row-title">${sel ? esc(sel.name) : T("noCfg")}</div>
-          <div class="row-sub">${sel ? `${esc(sel.protocol).toUpperCase()} • ${esc(sel.address)}:${sel.port}` : "—"}</div>
+          <div class="row-title">${esc(activeName)}</div>
+          <div class="row-sub">${esc(activeSub)}</div>
         </div>
-        ${sel ? pingBadge(sel.tcp_ping) : ""}
+        ${!activeB && sel ? pingBadge(sel.tcp_ping) : (activeB ? `<span class="badge">${T("freeTag")}</span>` : "")}
         <button class="btn btn-s btn-sm" id="btnGoCfgs">${T("configs")}</button>
       </div>
     </section>
     <section class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <strong>🏆 ${T("best")}</strong>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+        <strong>🗂️ ${T("quickCfgs")}</strong>
         <div style="display:flex;gap:6px">
           <button class="btn btn-s btn-sm" id="btnPingBest">⚡ ${T("ping")}</button>
-          <button class="btn btn-p btn-sm" id="btnConnBest">${T("best")}</button>
+          <button class="btn btn-p btn-sm" id="btnConnBest">🏆 ${T("best")}</button>
         </div>
       </div>
-      ${topList.length ? topList.map(c=>`
-        <div class="row ${sel && sel.id===c.id?"active":""}" data-pick="${esc(c.id)}">
+      ${S.configs.length > 4 ? `<input class="input" id="homeSearchInp" style="margin-bottom:8px;padding:8px 10px" value="${esc(S.homeSearch)}" placeholder="${T("searchHint")}" />` : ""}
+      ${quickList.length ? quickList.map(c=>`
+        <div class="row ${!activeB && sel && sel.id===c.id?"active":""}" data-pick="${esc(c.id)}">
           <div class="row-info"><div class="row-title">${esc(c.name)}</div><div class="row-sub">${esc(c.address)}:${c.port}</div></div>
           <span class="badge">${esc(c.protocol)}</span>
           ${pingBadge(c.tcp_ping)}
@@ -410,11 +469,22 @@ function renderHome(v) {
     </section>`;
   document.getElementById("btnPwr").onclick = () => {
     if(isOn || isBusy) B && B.disconnect();
-    else B && B.connect(sel ? sel.id : "");
+    else if(activeB) B && B.connect("builtin:" + activeB);
+    else if(sel) B && B.connect(sel.id);
+    else B && B.connect("builtin:masque1");
   };
+  v.querySelectorAll("[data-builtin]").forEach(btn => btn.onclick = () => {
+    const mode = btn.dataset.builtin;
+    if(B) {
+      loadBoot(JSON.parse(B.selectConfig("builtin:" + mode)));
+      B.connect("builtin:" + mode);
+    }
+  });
   document.getElementById("btnGoCfgs").onclick = () => { S.view="configs"; render(); };
   document.getElementById("btnPingBest").onclick = () => { toast("⚡ ..."); B && B.pingConfigs("[]", false); };
   document.getElementById("btnConnBest").onclick = () => { toast("🏆 ..."); B && B.pingConfigs("[]", true); };
+  const sInp = document.getElementById("homeSearchInp");
+  if(sInp) sInp.oninput = (e) => { S.homeSearch = e.target.value; renderHome(v); const el=document.getElementById("homeSearchInp"); if(el){ el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
   v.querySelectorAll("[data-pick]").forEach(r => r.onclick = () => {
     if(B) { loadBoot(JSON.parse(B.selectConfig(r.dataset.pick))); B.connect(r.dataset.pick); }
   });
@@ -428,12 +498,12 @@ function renderConfigs(v) {
     ...S.subscriptions.map(s=>{ const cnt=S.configs.filter(c=>c.sub_id===s.id).length; return `<button class="chip ${S.cfgTab==="s:"+s.id?"active":""}" data-tab="s:${esc(s.id)}">📦 ${esc(s.name)}<span class="cnt">${cnt}</span></button>`; }),
     `<button class="chip" id="btnNewGrp" style="border-style:dashed;color:var(--accent)">${T("addGroup")}</button>`
   ].join("");
-  let list = S.configs.filter(c => {
+  let list = sortByPing(S.configs.filter(c => {
     if(S.cfgTab==="manual") return !c.sub_id && !c.group_id;
     if(S.cfgTab.startsWith("g:")) return !c.sub_id && c.group_id===S.cfgTab.slice(2);
     if(S.cfgTab.startsWith("s:")) return c.sub_id===S.cfgTab.slice(2);
     return true;
-  });
+  }));
   const selId = S.settings.selected_config_id;
   v.innerHTML = `
     <div class="chips">${chips}</div>
@@ -444,7 +514,7 @@ function renderConfigs(v) {
     </div>
     <div class="card">
       ${list.length ? list.map(c=>`
-        <div class="row ${selId===c.id?"active":""}" data-c="${esc(c.id)}">
+        <div class="row ${!S.settings.selected_builtin_mode && selId===c.id?"active":""}" data-c="${esc(c.id)}">
           <div class="row-info"><div class="row-title">${esc(c.name)}</div><div class="row-sub">${esc(c.address)}:${c.port}</div></div>
           <span class="badge">${esc(c.protocol)}</span>
           ${pingBadge(c.tcp_ping)}

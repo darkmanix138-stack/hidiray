@@ -19,6 +19,9 @@ import libv2ray.Libv2ray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 
 class HidiRayVpnService : VpnService() {
 
@@ -33,6 +36,7 @@ class HidiRayVpnService : VpnService() {
         @Volatile var lastError: String = ""
         @Volatile var activeConfigId: String = ""
         @Volatile var activeConfigName: String = ""
+        @Volatile var activeBuiltinMode: String = ""
         @Volatile var connectedAt: Long = 0L
         @Volatile var upSpeed: Long = 0L
         @Volatile var downSpeed: Long = 0L
@@ -49,6 +53,7 @@ class HidiRayVpnService : VpnService() {
                 .put("last_error", lastError)
                 .put("active_config_id", activeConfigId)
                 .put("active_config_name", activeConfigName)
+                .put("active_builtin_mode", activeBuiltinMode)
                 .put("uptime", uptime)
                 .put("up_speed", upSpeed)
                 .put("down_speed", downSpeed)
@@ -69,6 +74,8 @@ class HidiRayVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var tunInterface: ParcelFileDescriptor? = null
     private var coreController: CoreController? = null
+    private var helperProcess: Process? = null
+    private var helperDrainJob: Job? = null
     private var statsJob: Job? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -108,19 +115,177 @@ class HidiRayVpnService : VpnService() {
         return dir to (ok && File(dir, "geosite.dat").length() > 100_000L && File(dir, "geoip.dat").length() > 100_000L)
     }
 
+    private fun pickFreePort(preferred: Int = 10860): Int {
+        for (p in preferred..(preferred + 30)) {
+            try {
+                ServerSocket(p).use { return p }
+            } catch (_: Exception) {}
+        }
+        return try {
+            ServerSocket(0).use { it.localPort }
+        } catch (_: Exception) {
+            preferred
+        }
+    }
+
+    private fun isProcessRunning(p: Process): Boolean {
+        return try {
+            p.exitValue()
+            false
+        } catch (_: IllegalThreadStateException) {
+            true
+        }
+    }
+
+    private fun waitProcessFinish(p: Process, timeoutMs: Long): Int? {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            try {
+                return p.exitValue()
+            } catch (_: IllegalThreadStateException) {
+                Thread.sleep(150)
+            }
+        }
+        return null
+    }
+
+    private fun startBuiltinHelper(mode: String, en: Boolean): JSONObject {
+        val workDir = File(filesDir, "builtin").apply { if (!exists()) mkdirs() }
+        val nativeDir = File(applicationInfo.nativeLibraryDir)
+        val socksPort = pickFreePort(10860)
+
+        fun buildProc(args: List<String>): ProcessBuilder {
+            return ProcessBuilder(args).apply {
+                directory(workDir)
+                redirectErrorStream(true)
+                environment()["HOME"] = workDir.absolutePath
+                environment()["TMPDIR"] = cacheDir.absolutePath
+                environment()["XDG_CONFIG_HOME"] = workDir.absolutePath
+            }
+        }
+
+        val label = when (mode) {
+            "masque1" -> "MASQUE 1"
+            "masque2" -> "MASQUE 2"
+            else -> "Gool"
+        }
+
+        val proc: Process
+        if (mode == "masque1" || mode == "masque2") {
+            val bin = File(nativeDir, "libusque.so")
+            if (!bin.exists()) {
+                throw IllegalStateException(if (en) "MASQUE engine not bundled" else "موتور MASQUE یافت نشد")
+            }
+            val cfgFile = File(workDir, "usque_config.json")
+            if (!cfgFile.exists() || cfgFile.length() < 80L) {
+                val regProc = buildProc(listOf(bin.absolutePath, "-c", cfgFile.absolutePath, "register", "--accept-tos")).start()
+                val outBuf = StringBuilder()
+                val reader = scope.launch {
+                    try {
+                        regProc.inputStream.bufferedReader().useLines { lines ->
+                            lines.forEach { if (outBuf.length < 1500) outBuf.append(it).append('\n') }
+                        }
+                    } catch (_: Exception) {}
+                }
+                val rc = waitProcessFinish(regProc, 22_000L)
+                if (rc == null) {
+                    try { regProc.destroy() } catch (_: Exception) {}
+                }
+                reader.cancel()
+                if (!cfgFile.exists() || cfgFile.length() < 80L) {
+                    throw IllegalStateException(if (en) "MASQUE registration failed. Check internet." else "ثبت‌نام خودکار MASQUE ناموفق بود. اینترنت را بررسی کنید.")
+                }
+            }
+            val cmd = mutableListOf(
+                bin.absolutePath, "-c", cfgFile.absolutePath,
+                "socks", "-b", "127.0.0.1", "-p", socksPort.toString(),
+                "-d", "1.1.1.1", "-d", "8.8.8.8", "--always-reconnect"
+            )
+            if (mode == "masque2") cmd.add("--http2")
+            proc = buildProc(cmd).start()
+        } else {
+            val bin = File(nativeDir, "libwarpplus.so")
+            if (!bin.exists()) {
+                throw IllegalStateException(if (en) "Gool engine not bundled" else "موتور Gool یافت نشد")
+            }
+            val warpCache = File(workDir, "warp_cache").apply { if (!exists()) mkdirs() }
+            proc = buildProc(listOf(
+                bin.absolutePath, "--gool", "--scan", "-4",
+                "-b", "127.0.0.1:$socksPort",
+                "--cache-dir", warpCache.absolutePath,
+                "--dns", "1.1.1.1"
+            )).start()
+        }
+
+        helperProcess = proc
+        val logTail = StringBuilder()
+        helperDrainJob = scope.launch {
+            try {
+                proc.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { ln ->
+                        if (logTail.length > 1000) logTail.delete(0, 500)
+                        logTail.append(ln).append(" | ")
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        val timeoutMs = if (mode == "gool") 28_000L else 18_000L
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var ready = false
+        while (System.currentTimeMillis() < deadline) {
+            if (!isProcessRunning(proc)) break
+            try {
+                Socket().use { s -> s.connect(InetSocketAddress("127.0.0.1", socksPort), 250) }
+                ready = true
+                break
+            } catch (_: Exception) {
+                Thread.sleep(220)
+            }
+        }
+        if (!ready) {
+            try { proc.destroy() } catch (_: Exception) {}
+            helperProcess = null
+            throw IllegalStateException(
+                if (en) "$label could not connect on this network" else "اتصال $label روی این اینترنت برقرار نشد"
+            )
+        }
+
+        return JSONObject()
+            .put("id", "builtin:$mode")
+            .put("name", label)
+            .put("protocol", "socks")
+            .put("address", "127.0.0.1")
+            .put("port", socksPort)
+            .put("uuid", "")
+            .put("password", "")
+            .put("network", "tcp")
+            .put("security", "none")
+    }
+
     private fun startTunnel(configId: String) {
         stopTunnel(emit = false)
         val storage = Storage(this)
         val settings = storage.getSettings()
         val en = settings.optString("language") == "en"
-        val cfg = storage.getConfig(configId)
-            ?: storage.getConfig(settings.optString("selected_config_id"))
-            ?: run {
-                val all = storage.listConfigs()
-                if (all.length() > 0) all.getJSONObject(0) else null
-            }
 
-        if (cfg == null) {
+        val builtinMode = when {
+            configId.startsWith("builtin:") -> configId.removePrefix("builtin:").lowercase()
+            configId.isBlank() && settings.optString("selected_builtin_mode").isNotBlank() ->
+                settings.optString("selected_builtin_mode").lowercase()
+            else -> ""
+        }
+
+        val normalCfg = if (builtinMode.isBlank()) {
+            storage.getConfig(configId)
+                ?: storage.getConfig(settings.optString("selected_config_id"))
+                ?: run {
+                    val all = storage.listConfigs()
+                    if (all.length() > 0) all.getJSONObject(0) else null
+                }
+        } else null
+
+        if (builtinMode.isBlank() && normalCfg == null) {
             status = "error"
             lastError = if (en) "No configs available" else "هیچ کانفیگی وجود ندارد"
             notifyState()
@@ -130,11 +295,23 @@ class HidiRayVpnService : VpnService() {
 
         status = "connecting"
         lastError = ""
-        activeConfigId = cfg.optString("id")
-        activeConfigName = cfg.optString("name")
+        activeBuiltinMode = builtinMode
+        activeConfigId = if (builtinMode.isNotBlank()) "builtin:$builtinMode" else normalCfg!!.optString("id")
+        activeConfigName = when (builtinMode) {
+            "masque1" -> "MASQUE 1"
+            "masque2" -> "MASQUE 2"
+            "gool" -> "Gool"
+            else -> normalCfg!!.optString("name")
+        }
         notifyState()
 
         try {
+            val cfg = if (builtinMode.isNotBlank()) {
+                startBuiltinHelper(builtinMode, en)
+            } else {
+                normalCfg!!
+            }
+
             val (geoDir, hasGeo) = copyGeoAssetsIfNeeded()
             Seq.setContext(applicationContext)
             Libv2ray.initCoreEnv(geoDir.absolutePath, "")
@@ -169,7 +346,6 @@ class HidiRayVpnService : VpnService() {
             try {
                 ctrl.startLoop(xrayJson, pfd.fd)
             } catch (geoErr: Exception) {
-                // Self-healing fallback without geoip/geosite tags
                 val fallbackJson = ConfigParser.buildXrayTunConfig(cfg, bypassIran, false)
                 ctrl.startLoop(fallbackJson, pfd.fd)
             }
@@ -226,12 +402,17 @@ class HidiRayVpnService : VpnService() {
     private fun stopTunnel(emit: Boolean = true) {
         statsJob?.cancel()
         statsJob = null
+        helperDrainJob?.cancel()
+        helperDrainJob = null
         activeCore = null
         try { coreController?.stopLoop() } catch (_: Exception) {}
         coreController = null
+        try { helperProcess?.destroy() } catch (_: Exception) {}
+        helperProcess = null
         try { tunInterface?.close() } catch (_: Exception) {}
         tunInterface = null
         status = "disconnected"
+        activeBuiltinMode = ""
         connectedAt = 0L
         upSpeed = 0L
         downSpeed = 0L

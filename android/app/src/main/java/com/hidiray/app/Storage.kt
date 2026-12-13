@@ -16,6 +16,7 @@ class Storage(context: Context) {
         if (!obj.has("bypass_iran")) obj.put("bypass_iran", true)
         if (!obj.has("lite_mode")) obj.put("lite_mode", false)
         if (!obj.has("selected_config_id")) obj.put("selected_config_id", "")
+        if (!obj.has("selected_builtin_mode")) obj.put("selected_builtin_mode", "")
         obj
     }
 
@@ -92,6 +93,24 @@ class Storage(context: Context) {
             }
         }
         if (changed) saveConfigs(arr)
+    }
+
+    fun sortConfigsByPing() = synchronized(lock) {
+        val arr = listConfigs()
+        if (arr.length() <= 1) return@synchronized
+        val items = mutableListOf<JSONObject>()
+        for (i in 0 until arr.length()) items.add(arr.getJSONObject(i))
+        items.sortBy { c ->
+            val p = c.optInt("tcp_ping", 0)
+            when {
+                p > 0 -> p
+                p == 0 -> 500_000
+                else -> 999_999
+            }
+        }
+        val sorted = JSONArray()
+        for (c in items) sorted.put(c)
+        saveConfigs(sorted)
     }
 
     fun deleteConfig(configId: String) = synchronized(lock) {

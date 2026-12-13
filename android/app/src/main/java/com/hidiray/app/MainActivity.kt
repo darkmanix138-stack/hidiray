@@ -39,17 +39,18 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val REQ_VPN = 101
         private const val REQ_NOTIF = 102
-        const val APP_VERSION = "2.0.1"
+        const val APP_VERSION = "2.1.0"
         const val GITHUB_URL = "https://github.com/darkmanix138-stack/hidiray"
     }
 
     private fun isEnglish(): Boolean = storage.getSettings().optString("language") == "en"
 
     private fun themeBgColor(theme: String): Int = when (theme) {
+        "cyber_neon" -> 0xFF0D0F14.toInt()
+        "volcanic", "sunset" -> 0xFF0F0E11.toInt()
         "venom" -> 0xFF050309.toInt()
         "neon" -> 0xFF0A0A0F.toInt()
         "emerald" -> 0xFF0C1512.toInt()
-        "sunset" -> 0xFF1A1114.toInt()
         "galaxy" -> 0xFF060618.toInt()
         "amoled" -> 0xFF000000.toInt()
         "cloud" -> 0xFFF8FAFC.toInt()
@@ -135,16 +136,24 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun connect(configId: String) {
             runOnUiThread {
-                pendingConfigId = configId
-                if (configId.isNotBlank()) {
-                    storage.updateSettings(JSONObject().put("selected_config_id", configId))
+                val targetId = if (configId.isNotBlank()) {
+                    configId
+                } else {
+                    val b = storage.getSettings().optString("selected_builtin_mode")
+                    if (b.isNotBlank()) "builtin:$b" else storage.getSettings().optString("selected_config_id")
+                }
+                pendingConfigId = targetId
+                if (targetId.startsWith("builtin:")) {
+                    storage.updateSettings(JSONObject().put("selected_builtin_mode", targetId.removePrefix("builtin:")))
+                } else if (targetId.isNotBlank()) {
+                    storage.updateSettings(JSONObject().put("selected_config_id", targetId).put("selected_builtin_mode", ""))
                 }
                 val prep = VpnService.prepare(this@MainActivity)
                 if (prep != null) {
                     @Suppress("DEPRECATION")
                     startActivityForResult(prep, REQ_VPN)
                 } else {
-                    launchVpnService(configId)
+                    launchVpnService(targetId)
                 }
             }
         }
@@ -157,7 +166,11 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun selectConfig(configId: String): String {
-            storage.updateSettings(JSONObject().put("selected_config_id", configId))
+            if (configId.startsWith("builtin:")) {
+                storage.updateSettings(JSONObject().put("selected_builtin_mode", configId.removePrefix("builtin:")))
+            } else {
+                storage.updateSettings(JSONObject().put("selected_config_id", configId).put("selected_builtin_mode", ""))
+            }
             return buildBootstrap().toString()
         }
 
@@ -320,6 +333,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 jobs.awaitAll()
+                storage.sortConfigsByPing()
 
                 val best = results.entries.filter { it.value > 0 }.minByOrNull { it.value }
                 if (autoConnectBest && best != null) {
