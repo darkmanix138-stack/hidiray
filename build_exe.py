@@ -51,8 +51,11 @@ def install_cores_to_appdata() -> Path:
     app_cores.mkdir(parents=True, exist_ok=True)
     app_assets.mkdir(parents=True, exist_ok=True)
 
+    app_pt = app_cores / "pt"
+    app_pt.mkdir(parents=True, exist_ok=True)
     for src_dir, dst_dir, names in [
-        (ROOT / "data" / "cores", app_cores, ("xray.exe", "sing-box.exe", "usque.exe", "warp-plus.exe", "geoip.dat", "geosite.dat")),
+        (ROOT / "data" / "cores", app_cores, ("xray.exe", "sing-box.exe", "aether.exe", "geoip.dat", "geosite.dat")),
+        (ROOT / "data" / "cores" / "pt", app_pt, ("psiphon-tunnel-core.exe",)),
         (ROOT / "data" / "assets", app_assets, ("geoip.dat", "geosite.dat")),
     ]:
         for name in names:

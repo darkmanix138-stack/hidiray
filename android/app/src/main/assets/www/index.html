@@ -294,7 +294,7 @@ const DICT = {
   }
 };
 const B = window.AndroidBridge;
-let S = { view:"home", cfgTab:"manual", homeSearch:"", version:"2.1.1", author:"DarkManix", github:"https://github.com/darkmanix138-stack/hidiray", state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0,active_builtin_mode:""}, settings:{theme:"midnight",language:"fa",bypass_iran:true,lite_mode:false,selected_builtin_mode:""}, configs:[], subscriptions:[], groups:[], update:null };
+let S = { view:"home", cfgTab:"manual", homeSearch:"", version:"2.2.0", author:"DarkManix", github:"https://github.com/darkmanix138-stack/hidiray", state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0,active_builtin_mode:""}, settings:{theme:"midnight",language:"fa",bypass_iran:true,lite_mode:false,selected_builtin_mode:""}, configs:[], subscriptions:[], groups:[], update:null };
 function L() { return S.settings.language === "en" ? "en" : "fa"; }
 function T(k) { return (DICT[L()] && DICT[L()][k]) || k; }
 function esc(s) { return String(s||"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[m])); }
@@ -415,7 +415,7 @@ function renderHome(v) {
   const sorted = sortByPing(S.configs).filter(c => !q || (c.name||"").toLowerCase().includes(q) || (c.address||"").toLowerCase().includes(q));
   const quickList = sorted.slice(0, 12);
   const activeName = activeB==="masque1" ? "MASQUE 1" : activeB==="masque2" ? "MASQUE 2" : activeB==="gool" ? "Gool" : (sel ? sel.name : T("noCfg"));
-  const activeSub = activeB==="masque1" ? "HTTP/3 QUIC • FREE" : activeB==="masque2" ? "HTTP/2 TCP • FREE" : activeB==="gool" ? "WARP-in-WARP • FREE" : (sel ? `${sel.protocol.toUpperCase()} • ${sel.address}:${sel.port}` : "—");
+  const activeSub = activeB==="masque1" ? "DE • HTTP/3 + HTTP/2 • FREE" : activeB==="masque2" ? "DE • HTTP/2 Anti-DPI • FREE" : activeB==="gool" ? "WARP-in-MASQUE • FREE" : (sel ? `${sel.protocol.toUpperCase()} • ${sel.address}:${sel.port}` : "—");
   v.innerHTML = `
     <section class="card free-box">
       <div class="free-head">
@@ -423,8 +423,8 @@ function renderHome(v) {
         <span class="free-tag">${T("freeTag")}</span>
       </div>
       <div class="free-grid">
-        <button class="free-btn ${activeB==="masque1"?"active":""}" data-builtin="masque1"><strong>MASQUE 1</strong><span>HTTP/3</span></button>
-        <button class="free-btn ${activeB==="masque2"?"active":""}" data-builtin="masque2"><strong>MASQUE 2</strong><span>HTTP/2</span></button>
+        <button class="free-btn ${activeB==="masque1"?"active":""}" data-builtin="masque1"><strong>MASQUE 1</strong><span>🇩🇪 DE</span></button>
+        <button class="free-btn ${activeB==="masque2"?"active":""}" data-builtin="masque2"><strong>MASQUE 2</strong><span>🇩🇪 DE</span></button>
         <button class="free-btn ${activeB==="gool"?"active":""}" data-builtin="gool"><strong>Gool</strong><span>WARP+</span></button>
       </div>
     </section>

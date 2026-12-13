@@ -27,14 +27,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Download & validate Iran geoip.dat, geosite.dat, usque & warp-plus
+      - name: Download & validate Iran geoip.dat, geosite.dat & Aether v2.5.0
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path "data\assets", "data\cores" | Out-Null
+          New-Item -ItemType Directory -Force -Path "data\assets", "data\cores", "data\cores\pt" | Out-Null
           Invoke-WebRequest -Uri "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geoip.dat" -OutFile "data\assets\geoip.dat"
           Invoke-WebRequest -Uri "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat" -OutFile "data\assets\geosite.dat"
           python -c "from pathlib import Path; from backend.config_builder import scan_geodat_codes; gi = scan_geodat_codes(Path('data/assets/geoip.dat')); gs = scan_geodat_codes(Path('data/assets/geosite.dat')); assert 'IR' in gi and 'IR' in gs, f'Missing IR code: {len(gi)}, {len(gs)}'; print('Geo assets verified OK:', len(gi), len(gs))"
-          python -c "from backend.builtin_tunnel import ensure_helper_binary; u = ensure_helper_binary('usque', lambda l,m: print(m)); w = ensure_helper_binary('warp-plus', lambda l,m: print(m)); print('Built-in engines OK:', u, w)"
+          python -c "from backend.builtin_tunnel import ensure_helper_binary, get_aether_paths; a = ensure_helper_binary('aether', lambda l,m: print(m)); a_p, ps_p = get_aether_paths(); assert a_p and ps_p, f'Missing Aether/Psiphon: {a_p}, {ps_p}'; print('Built-in Aether engine OK:', a_p, ps_p)"
 
       - name: Build Windows executables
         shell: pwsh
@@ -88,16 +88,18 @@ jobs:
           curl -fSL "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat" -o android/app/src/main/assets/geo/geosite.dat
           ls -lh android/app/src/main/assets/geo/
 
-      - name: Download built-in MASQUE & Gool engine (usque) for Android
+      - name: Download built-in Aether v2.5.0 (MASQUE DE & Gool) engines for Android
         run: |
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a /tmp/hrbins
-          curl -fSL "https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_android_arm64.zip" -o /tmp/hrbins/usque_arm64.zip
-          unzip -o /tmp/hrbins/usque_arm64.zip -d /tmp/hrbins/u64
-          cp "$(find /tmp/hrbins/u64 -type f -size +500k | head -n1)" android/app/src/main/jniLibs/arm64-v8a/libusque.so
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a /tmp/hrbins/a64 /tmp/hrbins/a32
+          curl -fSL "https://github.com/CluvexStudio/Aether/releases/download/v2.5.0/aether-android-arm64.tar.gz" -o /tmp/hrbins/aether_arm64.tar.gz
+          tar -xzf /tmp/hrbins/aether_arm64.tar.gz -C /tmp/hrbins/a64
+          cp /tmp/hrbins/a64/aether android/app/src/main/jniLibs/arm64-v8a/libaether.so
+          cp /tmp/hrbins/a64/pt/psiphon-tunnel-core android/app/src/main/jniLibs/arm64-v8a/libpsiphon.so
 
-          curl -fSL "https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_linux_armv7.zip" -o /tmp/hrbins/usque_armv7.zip
-          unzip -o /tmp/hrbins/usque_armv7.zip -d /tmp/hrbins/u32
-          cp "$(find /tmp/hrbins/u32 -type f -size +500k | head -n1)" android/app/src/main/jniLibs/armeabi-v7a/libusque.so
+          curl -fSL "https://github.com/CluvexStudio/Aether/releases/download/v2.5.0/aether-android-armv7.tar.gz" -o /tmp/hrbins/aether_armv7.tar.gz
+          tar -xzf /tmp/hrbins/aether_armv7.tar.gz -C /tmp/hrbins/a32
+          cp /tmp/hrbins/a32/aether android/app/src/main/jniLibs/armeabi-v7a/libaether.so
+          cp /tmp/hrbins/a32/pt/psiphon-tunnel-core android/app/src/main/jniLibs/armeabi-v7a/libpsiphon.so
 
           chmod +x android/app/src/main/jniLibs/arm64-v8a/*.so android/app/src/main/jniLibs/armeabi-v7a/*.so
           ls -lh android/app/src/main/jniLibs/arm64-v8a/ android/app/src/main/jniLibs/armeabi-v7a/
@@ -176,10 +178,10 @@ jobs:
             - **`HidiRay-Android-Universal.apk`** — نسخه همگانی؛ مناسب برای کسانی که نمی‌دانند گوشیشان جدید است یا قدیمی *(روی همه گوشی‌ها نصب می‌شود)*
 
             ### ✨ امکانات این نسخه
-            - **اتصال رایگان بدون کانفیگ** با موتور بهینه‌شده **MASQUE 1**، **MASQUE 2** و **Gool** روی ویندوز و اندروید با سوییچ هوشمند ضد فیلتر و عبور پایدار ترافیک
-            - امضای دیجیتال ثابت و یکپارچه در تمام نسخه‌های اندروید *(v1 + v2 + v3)* برای آپدیت راحت و حجم بسیار سبک‌تر فایل‌های APK
-            - ۲ تم اختصاصی **Cyber Neon** و **Volcanic Amber** در کنار ۹ تم متنوع با پس‌زمینه سه‌بعدی
-            - مرتب‌سازی خودکار پینگ از سریع‌ترین به ضعیف‌ترین، جستجوی فوری کانفیگ‌ها در صفحه اصلی، حالت **PAC ایران** و **TUN**
+            - **هسته ضد فیلتر جدید Aether v2.5.0 (Rust)** مخصوص اپراتورهای ایران *(ایرانسل، همراه اول و مخابرات)* با اسکن هوشمند ۲۱۰۰ سرور کلودفلر، فرگمنت TLS ClientHello، بازکننده STUN + QUIC v2 و تست واقعی عبور دیتا پیش از اتصال
+            - **آی‌پی ثابت آلمان 🇩🇪 (`DE`)** برای **MASQUE 1** و **MASQUE 2** روی ویندوز و اندروید *(به همراه موتور واقعی **Gool** — WireGuard درون MASQUE)*
+            - امضای دیجیتال دائمی و یکپارچه در نسخه‌های اندروید *(v1 + v2 + v3)* برای آپدیت مستقیم روی نسخه قبلی
+            - ۹ تم اختصاصی از جمله **Cyber Neon** و **Volcanic Amber**، مرتب‌سازی خودکار پینگ، جستجوی فوری کانفیگ‌ها، حالت **PAC ایران** و **TUN**
           files: |
             release-files/HidiRay-Setup.exe
             release-files/HidiRay.exe

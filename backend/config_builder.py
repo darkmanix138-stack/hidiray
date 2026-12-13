@@ -968,7 +968,7 @@ def build_singbox_config(
             "192.168.0.0/16",
         ]
         if cfg.get("builtin_mode"):
-            exclude_addrs.append("162.159.198.0/24")
+            exclude_addrs.extend(["162.159.192.0/21", "162.159.137.105/32", "162.159.138.105/32"])
         inbounds.append({
             "type": "tun",
             "tag": "tun-in",
@@ -1048,7 +1048,7 @@ def build_singbox_config(
 
     app_rule_active = False
     if proxy_mode == "tun" and cfg.get("builtin_mode"):
-        sb_rules.append({"process_name": ["usque.exe", "warp-plus.exe"], "outbound": "direct"})
+        sb_rules.append({"process_name": ["aether.exe", "psiphon-tunnel-core.exe", "usque.exe", "warp-plus.exe"], "outbound": "direct"})
         app_rule_active = True
     direct_custom_suffixes: list[str] = []
 

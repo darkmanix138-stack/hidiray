@@ -149,23 +149,35 @@ class HidiRayVpnService : VpnService() {
         return null
     }
 
-    private data class UsqueAttempt(val http2: Boolean, val connectPort: Int, val timeoutMs: Long)
+    private data class AetherStage(
+        val args: List<String>,
+        val readySubstr: String,
+        val timeoutMs: Long
+    )
 
-    private fun isValidUsqueConfig(cfgFile: File): Boolean {
-        if (!cfgFile.exists() || cfgFile.length() < 100L) return false
-        return try {
-            val j = JSONObject(cfgFile.readText())
-            j.optString("private_key").isNotBlank() &&
-                (j.optString("endpoint_v4").isNotBlank() || j.optString("endpoint_h2_v4").isNotBlank())
+    private fun destroyProcessTree(proc: Process?) {
+        if (proc == null) return
+        try {
+            proc.destroy()
+            val end = System.currentTimeMillis() + 450L
+            while (System.currentTimeMillis() < end && isProcessRunning(proc)) {
+                Thread.sleep(60)
+            }
+            if (isProcessRunning(proc)) {
+                proc.destroyForcibly()
+            }
         } catch (_: Exception) {
-            false
+            try { proc.destroyForcibly() } catch (_: Exception) {}
         }
     }
 
     private fun startBuiltinHelper(mode: String, en: Boolean): JSONObject {
-        val workDir = File(filesDir, "builtin").apply { if (!exists()) mkdirs() }
+        val workDir = File(filesDir, "builtin_aether").apply { if (!exists()) mkdirs() }
         val nativeDir = File(applicationInfo.nativeLibraryDir)
         val socksPort = pickFreePort(10860)
+        val auxPort = pickFreePort(socksPort + 1)
+        val bindMain = "127.0.0.1:$socksPort"
+        val bindAux = "127.0.0.1:$auxPort"
 
         fun buildProc(args: List<String>): ProcessBuilder {
             return ProcessBuilder(args).apply {
@@ -183,99 +195,161 @@ class HidiRayVpnService : VpnService() {
             else -> "Gool"
         }
 
-        val bin = File(nativeDir, "libusque.so")
+        val bin = File(nativeDir, "libaether.so")
         if (!bin.exists()) {
             throw IllegalStateException(if (en) "$label engine not bundled" else "موتور $label یافت نشد")
         }
 
-        val cfgName = if (mode == "gool") "usque_gool_config.json" else "usque_config.json"
-        val cfgFile = File(workDir, cfgName)
-        if (!isValidUsqueConfig(cfgFile)) {
-            try { cfgFile.delete() } catch (_: Exception) {}
-            val regProc = buildProc(listOf(bin.absolutePath, "-c", cfgFile.absolutePath, "register", "--accept-tos")).start()
-            val reader = scope.launch {
-                try {
-                    regProc.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach { _ -> }
-                    }
-                } catch (_: Exception) {}
-            }
-            val rc = waitProcessFinish(regProc, 25_000L)
-            if (rc == null) {
-                try { regProc.destroy() } catch (_: Exception) {}
-            }
-            reader.cancel()
-            if (!isValidUsqueConfig(cfgFile)) {
-                throw IllegalStateException(
-                    if (en) "$label registration failed. Check internet." else "ثبت‌نام خودکار $label ناموفق بود. اینترنت را بررسی کنید."
+        val base = listOf(
+            bin.absolutePath,
+            "--native-lib-dir", nativeDir.absolutePath,
+            "--perf", "low",
+            "--fragment",
+            "--turbo",
+            "--quick-reconnect",
+            "-4"
+        )
+
+        val stages = when (mode) {
+            "masque1" -> {
+                val cfg = File(workDir, "aether-masque1.toml").absolutePath
+                listOf(
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h3", "--handshake-via", "DE", "--exit-loc", "DE",
+                            "--opener", "auto", "--startup-secs", "12",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_m1_h3").absolutePath,
+                            "--bind", bindMain
+                        ),
+                        "socks5 server listening on $bindMain",
+                        20_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h2", "--startup-secs", "20",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_m1_rev").absolutePath,
+                            "--bind", bindMain,
+                            "--psiphon-reverse", "--psiphon-region", "DE",
+                            "--psiphon-bind", bindAux,
+                            "--exit-loc", "DE"
+                        ),
+                        "socks5 server listening on $bindMain",
+                        48_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h2", "--startup-secs", "20",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_m1_in").absolutePath,
+                            "--bind", bindAux,
+                            "--psiphon", "--psiphon-region", "DE",
+                            "--psiphon-bind", bindMain
+                        ),
+                        "psiphon is ready",
+                        50_000L
+                    )
                 )
             }
-        }
-
-        val attempts = when (mode) {
-            "masque1" -> listOf(
-                UsqueAttempt(false, 443, 2_800L),
-                UsqueAttempt(true, 4443, 10_000L),
-                UsqueAttempt(true, 443, 14_000L),
-                UsqueAttempt(true, 8443, 10_000L)
-            )
-            "masque2" -> listOf(
-                UsqueAttempt(true, 8443, 10_000L),
-                UsqueAttempt(true, 443, 14_000L),
-                UsqueAttempt(true, 4443, 10_000L)
-            )
-            else -> listOf(
-                UsqueAttempt(true, 4443, 10_000L),
-                UsqueAttempt(true, 8443, 10_000L),
-                UsqueAttempt(true, 443, 14_000L)
-            )
+            "masque2" -> {
+                val cfg = File(workDir, "aether-masque2.toml").absolutePath
+                listOf(
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h2", "--startup-secs", "20",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_m2_rev").absolutePath,
+                            "--bind", bindMain,
+                            "--psiphon-reverse", "--psiphon-region", "DE",
+                            "--psiphon-bind", bindAux,
+                            "--exit-loc", "DE"
+                        ),
+                        "socks5 server listening on $bindMain",
+                        45_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h2", "--startup-secs", "20",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_m2_in").absolutePath,
+                            "--bind", bindAux,
+                            "--psiphon", "--psiphon-region", "DE",
+                            "--psiphon-bind", bindMain
+                        ),
+                        "psiphon is ready",
+                        50_000L
+                    )
+                )
+            }
+            else -> {
+                val cfg = File(workDir, "aether-gool.toml").absolutePath
+                listOf(
+                    AetherStage(
+                        base + listOf(
+                            "--gool", "--h3", "--opener", "auto", "--startup-secs", "9",
+                            "--masque-config", cfg,
+                            "--bind", bindMain
+                        ),
+                        "socks5 server listening on $bindMain",
+                        12_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--gool", "--h2", "--startup-secs", "22",
+                            "--masque-config", cfg,
+                            "--bind", bindMain
+                        ),
+                        "socks5 server listening on $bindMain",
+                        40_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h2", "--startup-secs", "22",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_gool_in").absolutePath,
+                            "--bind", bindAux,
+                            "--psiphon", "--psiphon-region", "DE",
+                            "--psiphon-bind", bindMain
+                        ),
+                        "psiphon is ready",
+                        48_000L
+                    )
+                )
+            }
         }
 
         var connectedProc: Process? = null
         var connectedDrain: Job? = null
 
-        for (att in attempts) {
-            val cmd = mutableListOf(
-                bin.absolutePath,
-                "-c", cfgFile.absolutePath,
-                "socks",
-                "-b", "127.0.0.1",
-                "-p", socksPort.toString(),
-                "-S",
-                "-d", "1.1.1.1",
-                "-d", "8.8.8.8",
-                "-P", att.connectPort.toString(),
-                "-k", "20s",
-                "--always-reconnect"
-            )
-            if (att.http2) cmd.add("--http2")
-
-            val proc = buildProc(cmd).start()
-            val connectedFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        for (st in stages) {
+            val proc = buildProc(st.args).start()
+            val readyFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+            val needle = st.readySubstr.lowercase()
             val drainJob = scope.launch {
                 try {
                     proc.inputStream.bufferedReader().useLines { lines ->
                         lines.forEach { ln ->
-                            if (ln.contains("Connected to MASQUE server", ignoreCase = true)) {
-                                connectedFlag.set(true)
+                            if (ln.lowercase().contains(needle)) {
+                                readyFlag.set(true)
                             }
                         }
                     }
                 } catch (_: Exception) {}
             }
 
-            val deadline = System.currentTimeMillis() + att.timeoutMs
+            val deadline = System.currentTimeMillis() + st.timeoutMs
             var ok = false
             while (System.currentTimeMillis() < deadline) {
                 if (!isProcessRunning(proc)) break
-                if (connectedFlag.get()) {
+                if (readyFlag.get()) {
                     try {
                         Socket().use { s -> s.connect(InetSocketAddress("127.0.0.1", socksPort), 250) }
                         ok = true
                         break
                     } catch (_: Exception) {}
                 }
-                Thread.sleep(150)
+                Thread.sleep(180)
             }
 
             if (ok) {
@@ -284,8 +358,8 @@ class HidiRayVpnService : VpnService() {
                 break
             } else {
                 drainJob.cancel()
-                try { proc.destroy() } catch (_: Exception) {}
-                Thread.sleep(150)
+                destroyProcessTree(proc)
+                Thread.sleep(200)
             }
         }
 
@@ -454,7 +528,7 @@ class HidiRayVpnService : VpnService() {
         activeCore = null
         try { coreController?.stopLoop() } catch (_: Exception) {}
         coreController = null
-        try { helperProcess?.destroy() } catch (_: Exception) {}
+        destroyProcessTree(helperProcess)
         helperProcess = null
         try { tunInterface?.close() } catch (_: Exception) {}
         tunInterface = null

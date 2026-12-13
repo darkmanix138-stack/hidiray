@@ -27,10 +27,10 @@
 
   const S = {
     view: "home",
-    version: "2.1.1",
+    version: "2.2.0",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "2.1.1", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "2.2.0", download_url: "", release_url: "" },
     updateDismissed: false,
     checkingUpdate: false,
     state: { status: "disconnected", proxy_mode: "system", active_builtin_mode: "", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },
@@ -915,7 +915,7 @@
       ? (S.state.active_builtin_mode || "")
       : (S.settings.selected_builtin_mode || "");
     const builtinNames = { masque1: "MASQUE 1", masque2: "MASQUE 2", gool: "Gool" };
-    const builtinSubs = { masque1: "HTTP/3 QUIC • FREE", masque2: "HTTP/2 TCP • FREE", gool: "WARP-in-WARP • FREE" };
+    const builtinSubs = { masque1: "🇩🇪 DE • HTTP/3 + HTTP/2 • FREE", masque2: "🇩🇪 DE • HTTP/2 Anti-DPI • FREE", gool: "WARP-in-MASQUE • FREE" };
     // If selected config belongs to a custom group, keep homeGroupId synced unless user chose a sub
     if (activeSubId) {
       S.homeGroupId = null;
@@ -986,15 +986,15 @@
             <div class="free-modes-grid">
               <button type="button" class="free-mode-btn ${activeBuiltin === "masque1" ? "active" : ""}" data-builtin-mode="masque1">
                 <span class="free-mode-name">MASQUE 1</span>
-                <span class="free-mode-sub">HTTP/3 QUIC</span>
+                <span class="free-mode-sub">🇩🇪 DE • QUIC</span>
               </button>
               <button type="button" class="free-mode-btn ${activeBuiltin === "masque2" ? "active" : ""}" data-builtin-mode="masque2">
                 <span class="free-mode-name">MASQUE 2</span>
-                <span class="free-mode-sub">HTTP/2 TCP</span>
+                <span class="free-mode-sub">🇩🇪 DE • TCP</span>
               </button>
               <button type="button" class="free-mode-btn ${activeBuiltin === "gool" ? "active" : ""}" data-builtin-mode="gool">
                 <span class="free-mode-name">Gool</span>
-                <span class="free-mode-sub">WARP-in-WARP</span>
+                <span class="free-mode-sub">WARP-in-MASQUE</span>
               </button>
             </div>
           </div>

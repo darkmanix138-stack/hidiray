@@ -15,7 +15,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from backend.builtin_tunnel import get_builtin_profile, start_builtin_helper
+from backend.builtin_tunnel import get_builtin_profile, start_builtin_helper, terminate_proc_tree
 from backend.config_builder import (
     build_singbox_config,
     build_xray_config,
@@ -99,8 +99,8 @@ def _assign_process_to_job(job_handle: int | None, proc: subprocess.Popen) -> bo
         return False
 
 
-def cleanup_orphan_cores(cores_dir: Path | None = None, keep_pid: int | None = None) -> int:
-    """Terminate stale xray.exe / sing-box.exe processes left behind inside HidiRay's own cores folder."""
+def cleanup_orphan_cores(cores_dir: Path | None = None, keep_pid: int | None = None, only_main_cores: bool = False) -> int:
+    """Terminate stale xray.exe / sing-box.exe (and optionally builtin helper) processes inside HidiRay's cores folder."""
     if os.name != "nt":
         return 0
     target_dir = (cores_dir or CORES_DIR).resolve()
@@ -151,7 +151,8 @@ def cleanup_orphan_cores(cores_dir: Path | None = None, keep_pid: int | None = N
             while ok:
                 exe_name = (pe.szExeFile or "").lower()
                 pid = int(pe.th32ProcessID)
-                if exe_name in ("xray.exe", "sing-box.exe", "usque.exe", "warp-plus.exe") and pid != keep_pid:
+                target_names = ("xray.exe", "sing-box.exe") if only_main_cores else ("xray.exe", "sing-box.exe", "aether.exe", "psiphon-tunnel-core.exe", "usque.exe", "warp-plus.exe")
+                if exe_name in target_names and pid != keep_pid:
                     h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, 0, pid)
                     if h:
                         try:
@@ -159,8 +160,7 @@ def cleanup_orphan_cores(cores_dir: Path | None = None, keep_pid: int | None = N
                             sz = ctypes.c_uint32(1024)
                             if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(sz)):
                                 proc_path = buf.value.lower()
-                                proc_parent = str(Path(proc_path).parent).lower().rstrip("\\")
-                                if proc_parent == target_dir_norm:
+                                if proc_path.startswith(target_dir_norm + "\\"):
                                     if k32.TerminateProcess(h, 1):
                                         k32.WaitForSingleObject(h, 1200)
                                         killed += 1
@@ -463,7 +463,7 @@ class CoreManager:
 
             # 1. Clean up any orphaned xray.exe / sing-box.exe left behind in HidiRay's cores folder
             keep_helper_pid = helper_proc.pid if helper_proc is not None else None
-            cleaned = cleanup_orphan_cores(exe_path.parent, keep_pid=keep_helper_pid)
+            cleaned = cleanup_orphan_cores(exe_path.parent, keep_pid=keep_helper_pid, only_main_cores=bool(b_prof))
             if cleaned > 0:
                 self.log("INFO", f"Cleaned up {cleaned} stale background core process(es).", source="app")
                 time.sleep(0.28)
@@ -615,14 +615,7 @@ class CoreManager:
 
         except Exception as exc:
             if helper_proc is not None:
-                try:
-                    helper_proc.terminate()
-                    helper_proc.wait(timeout=2)
-                except Exception:
-                    try:
-                        helper_proc.kill()
-                    except Exception:
-                        pass
+                terminate_proc_tree(helper_proc)
             with self._lock:
                 self.status = "error"
                 self.last_error = str(exc)
@@ -718,27 +711,13 @@ class CoreManager:
         proc = self._proc
         self._proc = None
         if proc is not None:
-            try:
-                proc.terminate()
-                proc.wait(timeout=2.5)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+            terminate_proc_tree(proc)
             self.log("INFO", f"Stopped {self.active_core or 'core'} process.")
 
         hproc = self._helper_proc
         self._helper_proc = None
         if hproc is not None:
-            try:
-                hproc.terminate()
-                hproc.wait(timeout=2.5)
-            except Exception:
-                try:
-                    hproc.kill()
-                except Exception:
-                    pass
+            terminate_proc_tree(hproc)
             self.log("INFO", "Stopped built-in tunnel engine.")
         self.active_builtin_mode = ""
 
