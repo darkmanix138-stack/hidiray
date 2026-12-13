@@ -88,36 +88,31 @@ jobs:
           curl -fSL "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat" -o android/app/src/main/assets/geo/geosite.dat
           ls -lh android/app/src/main/assets/geo/
 
-      - name: Download built-in MASQUE (usque) and Gool (warp-plus) engines for Android
+      - name: Download built-in MASQUE & Gool engine (usque) for Android
         run: |
           mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a /tmp/hrbins
           curl -fSL "https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_android_arm64.zip" -o /tmp/hrbins/usque_arm64.zip
           unzip -o /tmp/hrbins/usque_arm64.zip -d /tmp/hrbins/u64
           cp "$(find /tmp/hrbins/u64 -type f -size +500k | head -n1)" android/app/src/main/jniLibs/arm64-v8a/libusque.so
 
-          curl -fSL "https://github.com/bepass-org/warp-plus/releases/download/v1.2.6/warp-plus_android-arm64.zip" -o /tmp/hrbins/warp_arm64.zip
-          unzip -o /tmp/hrbins/warp_arm64.zip -d /tmp/hrbins/w64
-          cp "$(find /tmp/hrbins/w64 -type f -size +500k | head -n1)" android/app/src/main/jniLibs/arm64-v8a/libwarpplus.so
-
           curl -fSL "https://github.com/Diniboy1123/usque/releases/download/v4.2.1/usque_4.2.1_linux_armv7.zip" -o /tmp/hrbins/usque_armv7.zip
           unzip -o /tmp/hrbins/usque_armv7.zip -d /tmp/hrbins/u32
           cp "$(find /tmp/hrbins/u32 -type f -size +500k | head -n1)" android/app/src/main/jniLibs/armeabi-v7a/libusque.so
 
-          curl -fSL "https://github.com/bepass-org/warp-plus/releases/download/v1.2.6/warp-plus_linux-arm7.zip" -o /tmp/hrbins/warp_armv7.zip
-          unzip -o /tmp/hrbins/warp_armv7.zip -d /tmp/hrbins/w32
-          cp "$(find /tmp/hrbins/w32 -type f -size +500k | head -n1)" android/app/src/main/jniLibs/armeabi-v7a/libwarpplus.so
-
           chmod +x android/app/src/main/jniLibs/arm64-v8a/*.so android/app/src/main/jniLibs/armeabi-v7a/*.so
           ls -lh android/app/src/main/jniLibs/arm64-v8a/ android/app/src/main/jniLibs/armeabi-v7a/
 
-      - name: Generate Android release keystore (v1 + v2 signing)
+      - name: Verify permanent Android release keystore (v1 + v2 + v3 signing)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          keytool -genkeypair -v \
-            -keystore android/app/release.keystore \
-            -alias hidiray \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass hidiray2026 -keypass hidiray2026 \
-            -dname "CN=HidiRay,OU=DarkManix,O=HidiRay,C=IR"
+          PASS="${KEYSTORE_PASS:-hidiray2026}"
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/app/hidiray-release.p12
+          fi
+          test -f android/app/hidiray-release.p12
+          keytool -list -v -keystore android/app/hidiray-release.p12 -storetype PKCS12 -storepass "$PASS" | grep -E "Alias name:|SHA256:|Valid from:"
 
       - name: Build Android APKs (arm64-v8a, armeabi-v7a, Universal)
         run: |
@@ -181,10 +176,10 @@ jobs:
             - **`HidiRay-Android-Universal.apk`** — نسخه همگانی؛ مناسب برای کسانی که نمی‌دانند گوشیشان جدید است یا قدیمی *(روی همه گوشی‌ها نصب می‌شود)*
 
             ### ✨ امکانات این نسخه
-            - **اتصال رایگان بدون نیاز به کانفیگ** در ویندوز و اندروید با ۳ موتور داخلی: **MASQUE 1** *(HTTP/3)*، **MASQUE 2** *(HTTP/2 TCP)* و **Gool** *(WARP-in-WARP)*
-            - ۲ تم جدید با پس‌زمینه سه‌بعدی اختصاصی: **Cyber Neon** و **Volcanic Amber** *(مجموع ۹ تم کاملاً متمایز)*
-            - **مرتب‌سازی خودکار پینگ** از سریع‌ترین به ضعیف‌ترین در ویندوز و اندروید + جستجو و دسترسی فوری به کانفیگ‌ها در صفحه اصلی
-            - رابط کاربری تمیزتر با حالت‌های **پروکسی سیستم**، **PAC ایران** و **TUN** + سازگاری کامل دکمه اتصال در پنجره‌های باریک ویندوز
+            - **اتصال رایگان بدون کانفیگ** با موتور بهینه‌شده **MASQUE 1**، **MASQUE 2** و **Gool** روی ویندوز و اندروید با سوییچ هوشمند ضد فیلتر و عبور پایدار ترافیک
+            - امضای دیجیتال ثابت و یکپارچه در تمام نسخه‌های اندروید *(v1 + v2 + v3)* برای آپدیت راحت و حجم بسیار سبک‌تر فایل‌های APK
+            - ۲ تم اختصاصی **Cyber Neon** و **Volcanic Amber** در کنار ۹ تم متنوع با پس‌زمینه سه‌بعدی
+            - مرتب‌سازی خودکار پینگ از سریع‌ترین به ضعیف‌ترین، جستجوی فوری کانفیگ‌ها در صفحه اصلی، حالت **PAC ایران** و **TUN**
           files: |
             release-files/HidiRay-Setup.exe
             release-files/HidiRay.exe

@@ -27,10 +27,10 @@
 
   const S = {
     view: "home",
-    version: "2.1.0",
+    version: "2.1.1",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "2.1.0", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "2.1.1", download_url: "", release_url: "" },
     updateDismissed: false,
     checkingUpdate: false,
     state: { status: "disconnected", proxy_mode: "system", active_builtin_mode: "", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },

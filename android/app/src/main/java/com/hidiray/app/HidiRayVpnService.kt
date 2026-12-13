@@ -149,6 +149,19 @@ class HidiRayVpnService : VpnService() {
         return null
     }
 
+    private data class UsqueAttempt(val http2: Boolean, val connectPort: Int, val timeoutMs: Long)
+
+    private fun isValidUsqueConfig(cfgFile: File): Boolean {
+        if (!cfgFile.exists() || cfgFile.length() < 100L) return false
+        return try {
+            val j = JSONObject(cfgFile.readText())
+            j.optString("private_key").isNotBlank() &&
+                (j.optString("endpoint_v4").isNotBlank() || j.optString("endpoint_h2_v4").isNotBlank())
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun startBuiltinHelper(mode: String, en: Boolean): JSONObject {
         val workDir = File(filesDir, "builtin").apply { if (!exists()) mkdirs() }
         val nativeDir = File(applicationInfo.nativeLibraryDir)
@@ -170,86 +183,120 @@ class HidiRayVpnService : VpnService() {
             else -> "Gool"
         }
 
-        val proc: Process
-        if (mode == "masque1" || mode == "masque2") {
-            val bin = File(nativeDir, "libusque.so")
-            if (!bin.exists()) {
-                throw IllegalStateException(if (en) "MASQUE engine not bundled" else "موتور MASQUE یافت نشد")
+        val bin = File(nativeDir, "libusque.so")
+        if (!bin.exists()) {
+            throw IllegalStateException(if (en) "$label engine not bundled" else "موتور $label یافت نشد")
+        }
+
+        val cfgName = if (mode == "gool") "usque_gool_config.json" else "usque_config.json"
+        val cfgFile = File(workDir, cfgName)
+        if (!isValidUsqueConfig(cfgFile)) {
+            try { cfgFile.delete() } catch (_: Exception) {}
+            val regProc = buildProc(listOf(bin.absolutePath, "-c", cfgFile.absolutePath, "register", "--accept-tos")).start()
+            val reader = scope.launch {
+                try {
+                    regProc.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { _ -> }
+                    }
+                } catch (_: Exception) {}
             }
-            val cfgFile = File(workDir, "usque_config.json")
-            if (!cfgFile.exists() || cfgFile.length() < 80L) {
-                val regProc = buildProc(listOf(bin.absolutePath, "-c", cfgFile.absolutePath, "register", "--accept-tos")).start()
-                val outBuf = StringBuilder()
-                val reader = scope.launch {
-                    try {
-                        regProc.inputStream.bufferedReader().useLines { lines ->
-                            lines.forEach { if (outBuf.length < 1500) outBuf.append(it).append('\n') }
+            val rc = waitProcessFinish(regProc, 25_000L)
+            if (rc == null) {
+                try { regProc.destroy() } catch (_: Exception) {}
+            }
+            reader.cancel()
+            if (!isValidUsqueConfig(cfgFile)) {
+                throw IllegalStateException(
+                    if (en) "$label registration failed. Check internet." else "ثبت‌نام خودکار $label ناموفق بود. اینترنت را بررسی کنید."
+                )
+            }
+        }
+
+        val attempts = when (mode) {
+            "masque1" -> listOf(
+                UsqueAttempt(false, 443, 2_800L),
+                UsqueAttempt(true, 4443, 10_000L),
+                UsqueAttempt(true, 443, 14_000L),
+                UsqueAttempt(true, 8443, 10_000L)
+            )
+            "masque2" -> listOf(
+                UsqueAttempt(true, 8443, 10_000L),
+                UsqueAttempt(true, 443, 14_000L),
+                UsqueAttempt(true, 4443, 10_000L)
+            )
+            else -> listOf(
+                UsqueAttempt(true, 4443, 10_000L),
+                UsqueAttempt(true, 8443, 10_000L),
+                UsqueAttempt(true, 443, 14_000L)
+            )
+        }
+
+        var connectedProc: Process? = null
+        var connectedDrain: Job? = null
+
+        for (att in attempts) {
+            val cmd = mutableListOf(
+                bin.absolutePath,
+                "-c", cfgFile.absolutePath,
+                "socks",
+                "-b", "127.0.0.1",
+                "-p", socksPort.toString(),
+                "-S",
+                "-d", "1.1.1.1",
+                "-d", "8.8.8.8",
+                "-P", att.connectPort.toString(),
+                "-k", "20s",
+                "--always-reconnect"
+            )
+            if (att.http2) cmd.add("--http2")
+
+            val proc = buildProc(cmd).start()
+            val connectedFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+            val drainJob = scope.launch {
+                try {
+                    proc.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { ln ->
+                            if (ln.contains("Connected to MASQUE server", ignoreCase = true)) {
+                                connectedFlag.set(true)
+                            }
                         }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            val deadline = System.currentTimeMillis() + att.timeoutMs
+            var ok = false
+            while (System.currentTimeMillis() < deadline) {
+                if (!isProcessRunning(proc)) break
+                if (connectedFlag.get()) {
+                    try {
+                        Socket().use { s -> s.connect(InetSocketAddress("127.0.0.1", socksPort), 250) }
+                        ok = true
+                        break
                     } catch (_: Exception) {}
                 }
-                val rc = waitProcessFinish(regProc, 22_000L)
-                if (rc == null) {
-                    try { regProc.destroy() } catch (_: Exception) {}
-                }
-                reader.cancel()
-                if (!cfgFile.exists() || cfgFile.length() < 80L) {
-                    throw IllegalStateException(if (en) "MASQUE registration failed. Check internet." else "ثبت‌نام خودکار MASQUE ناموفق بود. اینترنت را بررسی کنید.")
-                }
+                Thread.sleep(150)
             }
-            val cmd = mutableListOf(
-                bin.absolutePath, "-c", cfgFile.absolutePath,
-                "socks", "-b", "127.0.0.1", "-p", socksPort.toString(),
-                "-d", "1.1.1.1", "-d", "8.8.8.8", "--always-reconnect"
-            )
-            if (mode == "masque2") cmd.add("--http2")
-            proc = buildProc(cmd).start()
-        } else {
-            val bin = File(nativeDir, "libwarpplus.so")
-            if (!bin.exists()) {
-                throw IllegalStateException(if (en) "Gool engine not bundled" else "موتور Gool یافت نشد")
-            }
-            val warpCache = File(workDir, "warp_cache").apply { if (!exists()) mkdirs() }
-            proc = buildProc(listOf(
-                bin.absolutePath, "--gool", "--scan", "-4",
-                "-b", "127.0.0.1:$socksPort",
-                "--cache-dir", warpCache.absolutePath,
-                "--dns", "1.1.1.1"
-            )).start()
-        }
 
-        helperProcess = proc
-        val logTail = StringBuilder()
-        helperDrainJob = scope.launch {
-            try {
-                proc.inputStream.bufferedReader().useLines { lines ->
-                    lines.forEach { ln ->
-                        if (logTail.length > 1000) logTail.delete(0, 500)
-                        logTail.append(ln).append(" | ")
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        val timeoutMs = if (mode == "gool") 28_000L else 18_000L
-        val deadline = System.currentTimeMillis() + timeoutMs
-        var ready = false
-        while (System.currentTimeMillis() < deadline) {
-            if (!isProcessRunning(proc)) break
-            try {
-                Socket().use { s -> s.connect(InetSocketAddress("127.0.0.1", socksPort), 250) }
-                ready = true
+            if (ok) {
+                connectedProc = proc
+                connectedDrain = drainJob
                 break
-            } catch (_: Exception) {
-                Thread.sleep(220)
+            } else {
+                drainJob.cancel()
+                try { proc.destroy() } catch (_: Exception) {}
+                Thread.sleep(150)
             }
         }
-        if (!ready) {
-            try { proc.destroy() } catch (_: Exception) {}
-            helperProcess = null
+
+        if (connectedProc == null) {
             throw IllegalStateException(
                 if (en) "$label could not connect on this network" else "اتصال $label روی این اینترنت برقرار نشد"
             )
         }
+
+        helperProcess = connectedProc
+        helperDrainJob = connectedDrain
 
         return JSONObject()
             .put("id", "builtin:$mode")

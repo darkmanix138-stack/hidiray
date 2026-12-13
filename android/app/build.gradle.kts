@@ -11,20 +11,22 @@ android {
         applicationId = "com.hidiray.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 210
-        versionName = "2.1.0"
+        versionCode = 211
+        versionName = "2.1.1"
     }
 
     signingConfigs {
         create("release") {
-            val ks = file("release.keystore")
+            val ks = file("hidiray-release.p12")
             if (ks.exists()) {
                 storeFile = ks
+                storeType = "PKCS12"
                 storePassword = System.getenv("KEYSTORE_PASS") ?: "hidiray2026"
                 keyAlias = System.getenv("KEY_ALIAS") ?: "hidiray"
                 keyPassword = System.getenv("KEY_PASS") ?: "hidiray2026"
                 enableV1Signing = true
                 enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -32,7 +34,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            val ks = file("release.keystore")
+            val ks = file("hidiray-release.p12")
             if (ks.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }

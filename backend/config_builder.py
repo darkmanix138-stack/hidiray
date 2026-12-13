@@ -961,6 +961,14 @@ def build_singbox_config(
         mtu_val = int(settings.get("tun_mtu") or 1400)
         if mtu_val > 4000:
             mtu_val = 1400  # Avoid fragmentation drops on Windows/Iran LTE & PPPoE ISPs
+        exclude_addrs = [
+            "127.0.0.0/8",
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+        ]
+        if cfg.get("builtin_mode"):
+            exclude_addrs.append("162.159.198.0/24")
         inbounds.append({
             "type": "tun",
             "tag": "tun-in",
@@ -972,12 +980,7 @@ def build_singbox_config(
             "stack": str(settings.get("tun_stack") or "mixed"),
             "endpoint_independent_nat": True,
             "udp_timeout": "5m",
-            "route_exclude_address": [
-                "127.0.0.0/8",
-                "10.0.0.0/8",
-                "172.16.0.0/12",
-                "192.168.0.0/16",
-            ],
+            "route_exclude_address": exclude_addrs,
         })
 
     endpoints: list[dict[str, Any]] = []
@@ -1044,6 +1047,9 @@ def build_singbox_config(
         sb_rules.append({"protocol": "quic", "action": "reject"})
 
     app_rule_active = False
+    if proxy_mode == "tun" and cfg.get("builtin_mode"):
+        sb_rules.append({"process_name": ["usque.exe", "warp-plus.exe"], "outbound": "direct"})
+        app_rule_active = True
     direct_custom_suffixes: list[str] = []
 
     for r in (routing_rules or []):

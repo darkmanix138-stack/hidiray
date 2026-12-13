@@ -416,11 +416,6 @@ class CoreManager:
                 )
                 with self._lock:
                     self._helper_proc = helper_proc
-                threading.Thread(
-                    target=self._drain_helper_output,
-                    args=(helper_proc, b_prof["engine"]),
-                    daemon=True,
-                ).start()
                 config = synthetic_cfg
                 self.active_config = synthetic_cfg
                 auto_group = None

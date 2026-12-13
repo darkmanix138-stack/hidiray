@@ -446,6 +446,19 @@ object ConfigParser {
         }
 
         val rules = JSONArray()
+        // Intercept TUN port-53 DNS queries through Xray's internal TCP DNS over proxy
+        // (avoids SOCKS5 UDP ASSOCIATE rejections in MASQUE/usque and works on TCP-only CDN nodes)
+        rules.put(JSONObject()
+            .put("type", "field")
+            .put("inboundTag", JSONArray(listOf("tun-in")))
+            .put("port", "53")
+            .put("outboundTag", "dns-out")
+        )
+        rules.put(JSONObject()
+            .put("type", "field")
+            .put("inboundTag", JSONArray(listOf("dns-internal")))
+            .put("outboundTag", "proxy")
+        )
         // Reject QUIC on UDP 443 for smoother video/web over tunnels
         rules.put(JSONObject().put("type", "field").put("network", "udp").put("port", "443").put("outboundTag", "block"))
 
@@ -468,6 +481,17 @@ object ConfigParser {
         }
         rules.put(JSONObject().put("type", "field").put("port", "0-65535").put("outboundTag", "proxy"))
 
+        val isIpLiteral = addr.matches(Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) || addr.contains(":")
+        val dnsServers = JSONArray()
+        if (addr.isNotBlank() && !isIpLiteral) {
+            dnsServers.put(JSONObject()
+                .put("address", "localhost")
+                .put("domains", JSONArray(listOf("full:$addr")))
+            )
+        }
+        dnsServers.put("tcp://1.1.1.1")
+        dnsServers.put("tcp://8.8.8.8")
+
         val doc = JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
             .put("stats", JSONObject())
@@ -476,8 +500,9 @@ object ConfigParser {
                 .put("levels", JSONObject().put("0", JSONObject().put("handshake", 10).put("connIdle", 300).put("bufferSize", 512)))
             )
             .put("dns", JSONObject()
-                .put("servers", JSONArray(listOf("1.1.1.1", "8.8.8.8")))
+                .put("servers", dnsServers)
                 .put("queryStrategy", "UseIPv4")
+                .put("tag", "dns-internal")
             )
             .put("inbounds", JSONArray()
                 .put(JSONObject()
@@ -498,8 +523,9 @@ object ConfigParser {
                 .put(outbound)
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom").put("settings", JSONObject()))
                 .put(JSONObject().put("tag", "block").put("protocol", "blackhole").put("settings", JSONObject()))
+                .put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
             )
-            .put("routing", JSONObject().put("domainStrategy", "IPIfNonMatch").put("rules", rules))
+            .put("routing", JSONObject().put("domainStrategy", "AsIs").put("rules", rules))
 
         return doc.toString()
     }

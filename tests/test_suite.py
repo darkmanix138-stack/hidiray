@@ -614,15 +614,25 @@ class TestDatabaseAndServer(unittest.TestCase):
                     with urllib.request.urlopen(r, timeout=10) as resp:
                         return resp.status, json.loads(resp.read().decode())
 
-                # Bootstrap exposes version 2.1.0, groups, update, builtin_profiles
+                # Bootstrap exposes version 2.1.1, groups, update, builtin_profiles
                 st, boot = req("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                self.assertEqual(boot["version"], "2.1.0")
+                self.assertEqual(boot["version"], "2.1.1")
                 self.assertIn("groups", boot)
                 self.assertIn("update", boot)
                 self.assertIn("builtin_profiles", boot)
                 b_ids = [p["id"] for p in boot["builtin_profiles"]]
                 self.assertEqual(b_ids, ["masque1", "masque2", "gool"])
+
+                # Verify sing-box TUN config excludes builtin helper processes to prevent routing loops
+                sb_tun = build_singbox_config(
+                    {"protocol": "socks", "address": "127.0.0.1", "port": 10860, "builtin_mode": "masque2"},
+                    {"proxy_mode": "tun", "http_port": 10809, "socks_port": 10808, "routing_preset": "bypass_iran"},
+                )
+                tun_in = [ib for ib in sb_tun["inbounds"] if ib.get("type") == "tun"][0]
+                self.assertIn("162.159.198.0/24", tun_in["route_exclude_address"])
+                self.assertTrue(sb_tun["route"].get("find_process"))
+                self.assertTrue(any("usque.exe" in (r.get("process_name") or []) for r in sb_tun["route"]["rules"]))
 
                 # Verify zero-flash server-side English HTML injection & sunset -> volcanic migration
                 req("PUT", "/api/settings", {"language": "en", "theme": "cyber_neon"})
