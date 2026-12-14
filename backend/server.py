@@ -50,12 +50,18 @@ from backend.tester import (
     batch_real_delay,
     batch_resolve_geo,
     batch_tcp_ping,
+    check_connection_health,
     check_external_ip,
     run_speed_test,
     test_active_delay,
     test_tcp_ping,
 )
-from backend.updater import check_for_updates
+from backend.updater import (
+    check_for_updates,
+    download_update_in_app,
+    is_portable_install,
+    launch_downloaded_update,
+)
 
 
 class HidiRayApp:
@@ -83,11 +89,26 @@ class HidiRayApp:
             "current_version": __version__,
             "latest_version": __version__,
             "has_update": False,
+            "is_portable": is_portable_install(),
+            "can_self_update": False,
             "release_url": f"{__github__}/releases/latest",
             "download_url": f"{__github__}/releases/latest",
+            "asset_name": "",
+            "asset_size": 0,
             "notes": "",
             "error": "",
         }
+        self.update_download_state: dict[str, Any] = {
+            "status": "idle",  # idle | downloading | ready | installing | error
+            "percent": 0,
+            "downloaded_bytes": 0,
+            "total_bytes": 0,
+            "speed_bps": 0,
+            "version": "",
+            "file_path": "",
+            "error": "",
+        }
+        self._update_dl_lock = threading.Lock()
         self.core.has_ui_clients_cb = lambda: bool(self._sse_clients)
         self.core.add_listener(self._on_core_event)
 
@@ -170,6 +191,92 @@ class HidiRayApp:
         self.broadcast("update", info)
         return info
 
+    def start_in_app_update_download(self, auto_install: bool = True) -> dict[str, Any]:
+        with self._update_dl_lock:
+            if self.update_download_state.get("status") == "downloading":
+                return dict(self.update_download_state)
+            info = self.update_info
+            if not info.get("checked") or not info.get("download_url", "").lower().endswith(".exe"):
+                info = self.run_update_check()
+            dl_url = str(info.get("download_url") or "")
+            if not dl_url.lower().endswith(".exe"):
+                raise RuntimeError("No downloadable Windows update package found in release")
+            ver = str(info.get("latest_version") or __version__)
+            portable = bool(info.get("is_portable", is_portable_install()))
+            exp_size = int(info.get("asset_size") or 0)
+            self.update_download_state = {
+                "status": "downloading",
+                "percent": 1,
+                "downloaded_bytes": 0,
+                "total_bytes": exp_size,
+                "speed_bps": 0,
+                "version": ver,
+                "file_path": "",
+                "error": "",
+            }
+            self.broadcast("update_progress", dict(self.update_download_state))
+
+        def _worker() -> None:
+            proxy_port = self.core.active_http_port if self.core.status == "connected" else None
+
+            def _on_prog(st: dict[str, Any]) -> None:
+                self.update_download_state = dict(st)
+                self.broadcast("update_progress", dict(st))
+
+            try:
+                path = download_update_in_app(
+                    dl_url,
+                    ver,
+                    is_portable=portable,
+                    expected_size=exp_size,
+                    proxy_http_port=proxy_port,
+                    on_progress=_on_prog,
+                )
+                self.core.log("INFO", f"Update v{ver} downloaded inside HidiRay -> {path.name}")
+                if auto_install:
+                    self.apply_downloaded_update()
+            except Exception as exc:
+                self.update_download_state = {
+                    "status": "error",
+                    "percent": 0,
+                    "downloaded_bytes": 0,
+                    "total_bytes": 0,
+                    "speed_bps": 0,
+                    "version": ver,
+                    "file_path": "",
+                    "error": str(exc),
+                }
+                self.broadcast("update_progress", dict(self.update_download_state))
+                self.core.log("ERROR", f"In-app update download failed: {exc}")
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return dict(self.update_download_state)
+
+    def apply_downloaded_update(self) -> dict[str, Any]:
+        fp_str = str(self.update_download_state.get("file_path") or "")
+        fp = Path(fp_str) if fp_str else None
+        if not fp or not fp.is_file():
+            raise RuntimeError("Update file not downloaded yet")
+        portable = bool(self.update_info.get("is_portable", is_portable_install()))
+        self.update_download_state["status"] = "installing"
+        self.broadcast("update_progress", dict(self.update_download_state))
+        self.core.shutdown()
+        ok = launch_downloaded_update(fp, is_portable=portable)
+        if not ok:
+            raise RuntimeError("Could not launch downloaded updater")
+
+        def _exit_for_update() -> None:
+            time.sleep(0.45)
+            try:
+                if self._quit_app_cb:
+                    self._quit_app_cb()
+            except Exception:
+                pass
+            os._exit(0)
+
+        threading.Thread(target=_exit_for_update, daemon=True).start()
+        return {"ok": True, "installing": True, "file": fp.name}
+
     def _is_tun_connected(self) -> bool:
         return self.core.status == "connected" and self.core.active_proxy_mode == "tun"
 
@@ -181,6 +288,7 @@ class HidiRayApp:
             "author": __author__,
             "github": __github__,
             "update": self.update_info,
+            "update_download": self.update_download_state,
             "state": self.core.get_state(),
             "settings": settings,
             "subscriptions": self.db.list_subscriptions(),
@@ -709,6 +817,9 @@ def _make_handler(app: HidiRayApp):
                 if path == "/api/update/check":
                     self._send_json(app.update_info if app.update_info.get("checked") else app.run_update_check())
                     return
+                if path == "/api/update/status":
+                    self._send_json(app.update_download_state)
+                    return
                 if path == "/api/configs":
                     qs = parse_qs(parsed.query)
                     if "group_id" in qs:
@@ -827,6 +938,15 @@ def _make_handler(app: HidiRayApp):
 
                 if path == "/api/update/check":
                     self._send_json(app.run_update_check())
+                    return
+
+                if path == "/api/update/download":
+                    auto_inst = bool(body.get("auto_install", True))
+                    self._send_json(app.start_in_app_update_download(auto_install=auto_inst))
+                    return
+
+                if path == "/api/update/install":
+                    self._send_json(app.apply_downloaded_update())
                     return
 
                 if path == "/api/groups":
@@ -988,6 +1108,17 @@ def _make_handler(app: HidiRayApp):
 
                 if path == "/api/speedtest/stop":
                     self._send_json(app.stop_speedtest())
+                    return
+
+                if path == "/api/test/health":
+                    port = app.core.active_http_port if app.core.status == "connected" else None
+                    test_url = str(app.db.get_settings().get("test_url") or "https://www.gstatic.com/generate_204")
+                    res = check_connection_health(
+                        http_port=port,
+                        test_url=test_url,
+                        tun_active=app._is_tun_connected(),
+                    )
+                    self._send_json(res)
                     return
 
                 if path == "/api/test/active":

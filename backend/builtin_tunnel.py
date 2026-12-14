@@ -44,6 +44,14 @@ BUILTIN_PROFILES: dict[str, dict[str, str]] = {
         "desc_fa": "گول واقعی ضد فیلتر بدون کانفیگ",
         "desc_en": "Free configless WireGuard-in-MASQUE Gool",
     },
+    "psiphon": {
+        "id": "psiphon",
+        "name": "Psiphon",
+        "engine": "aether",
+        "transport": "DE • Psiphon Anti-DPI",
+        "desc_fa": "سایفون رایگان آلمان بدون کانفیگ",
+        "desc_en": "Free Germany Psiphon anti-DPI",
+    },
 }
 
 
@@ -181,7 +189,7 @@ def _run_aether_stage(
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     cmd = [str(aether_exe)] + list(args)
     if psiphon_exe and psiphon_exe.is_file() and any(
-        f in args for f in ("--psiphon", "--psiphon-reverse", "--handshake-via")
+        f in args for f in ("--psiphon", "--psiphon-reverse", "--psiphon-only", "--handshake-via")
     ):
         cmd.extend(["--psiphon-bin", str(psiphon_exe)])
 
@@ -355,6 +363,40 @@ def start_builtin_helper(
                 ],
                 "psiphon is ready",
                 50.0,
+            ),
+        ]
+    elif prof["id"] == "psiphon":
+        # Standalone Psiphon via Aether (Germany DE first, then CDN-Fronted DE, then fastest region)
+        stages = [
+            (
+                "Psiphon (DE • Auto)",
+                [
+                    "--psiphon-only", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                    "--psiphon-dir", str(work_dir / "ps_only_de"),
+                    "--bind", bind_main,
+                ],
+                "psiphon is ready",
+                42.0,
+            ),
+            (
+                "Psiphon (DE • CDN Fronting)",
+                [
+                    "--psiphon-only", "--psiphon-mode", "cdn", "--psiphon-region", "DE",
+                    "--psiphon-dir", str(work_dir / "ps_only_cdn"),
+                    "--bind", bind_main,
+                ],
+                "psiphon is ready",
+                45.0,
+            ),
+            (
+                "Psiphon (Fastest Region)",
+                [
+                    "--psiphon-only", "--psiphon-mode", "auto",
+                    "--psiphon-dir", str(work_dir / "ps_only_any"),
+                    "--bind", bind_main,
+                ],
+                "psiphon is ready",
+                42.0,
             ),
         ]
     else:  # gool

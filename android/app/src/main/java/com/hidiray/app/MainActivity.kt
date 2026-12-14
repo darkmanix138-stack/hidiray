@@ -12,6 +12,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -19,13 +20,17 @@ import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.Socket
 import java.net.URL
 
@@ -35,11 +40,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var storage: Storage
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var pendingConfigId: String = ""
+    private var pendingApkFile: File? = null
+    @Volatile private var downloadingUpdate: Boolean = false
 
     companion object {
         private const val REQ_VPN = 101
         private const val REQ_NOTIF = 102
-        const val APP_VERSION = "2.2.0"
+        private const val REQ_INSTALL_UNKNOWN = 103
+        const val APP_VERSION = "2.3.0"
         const val GITHUB_URL = "https://github.com/darkmanix138-stack/hidiray"
     }
 
@@ -97,6 +105,42 @@ class MainActivity : AppCompatActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_VPN && resultCode == Activity.RESULT_OK) {
             launchVpnService(pendingConfigId)
+        } else if (requestCode == REQ_INSTALL_UNKNOWN) {
+            val f = pendingApkFile
+            if (f != null && f.exists()) {
+                pendingApkFile = null
+                installApkFile(f)
+            }
+        }
+    }
+
+    private fun installApkFile(apkFile: File) {
+        if (!apkFile.exists()) return
+        runOnUiThread {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                    pendingApkFile = apkFile
+                    val permIntent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(permIntent, REQ_INSTALL_UNKNOWN)
+                    return@runOnUiThread
+                }
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            } catch (e: Exception) {
+                pushJsEvent("update_progress", JSONObject()
+                    .put("status", "error")
+                    .put("error", e.message ?: if (isEnglish()) "Install failed" else "خطا در اجرای نصب")
+                )
+            }
         }
     }
 
@@ -356,6 +400,67 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun testHealth() {
+            scope.launch(Dispatchers.IO) {
+                val probes = mapOf(
+                    "masque1" to listOf("162.159.198.2" to 443, "162.159.198.2" to 4443),
+                    "masque2" to listOf("162.159.198.2" to 8443, "162.159.198.2" to 443),
+                    "gool" to listOf("162.159.192.1" to 443, "162.159.198.2" to 443),
+                    "psiphon" to listOf("www.cloudflare.com" to 443, "github.com" to 443)
+                )
+                val bPings = JSONObject()
+                val jobs = probes.map { (key, list) ->
+                    async {
+                        var best = -1
+                        for ((h, p) in list) {
+                            val ms = tcpPing(h, p)
+                            if (ms > 0 && (best == -1 || ms < best)) {
+                                best = ms
+                                if (ms < 350) break
+                            }
+                        }
+                        synchronized(bPings) { bPings.put(key, best) }
+                    }
+                }
+
+                var activeMs = -1L
+                var exitIp = ""
+                var exitCc = ""
+                val connected = HidiRayVpnService.status == "connected"
+                if (connected) {
+                    activeMs = HidiRayVpnService.measureActiveDelay()
+                    try {
+                        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 10808))
+                        val conn = (URL("https://cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection).apply {
+                            connectTimeout = 6000
+                            readTimeout = 6000
+                            setRequestProperty("User-Agent", "HidiRay/$APP_VERSION")
+                        }
+                        val txt = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                        conn.disconnect()
+                        for (ln in txt.lines()) {
+                            if (ln.startsWith("ip=")) exitIp = ln.substring(3).trim()
+                            else if (ln.startsWith("loc=")) exitCc = ln.substring(4).trim().uppercase()
+                        }
+                    } catch (_: Exception) {}
+                }
+                jobs.awaitAll()
+
+                val healthy = if (connected) activeMs > 0L else {
+                    listOf("masque1", "masque2", "gool", "psiphon").any { bPings.optInt(it, -1) > 0 }
+                }
+                pushJsEvent("health_result", JSONObject()
+                    .put("via_proxy", connected)
+                    .put("healthy", healthy)
+                    .put("ping_ms", if (connected) activeMs else -1L)
+                    .put("ip", exitIp)
+                    .put("country_code", exitCc)
+                    .put("builtin_pings", bPings)
+                )
+            }
+        }
+
+        @JavascriptInterface
         fun checkUpdate() {
             scope.launch(Dispatchers.IO) {
                 try {
@@ -370,14 +475,135 @@ class MainActivity : AppCompatActivity() {
                     val j = JSONObject(txt)
                     val latest = j.optString("tag_name").trimStart('v', 'V')
                     val hasUpd = isNewer(latest, APP_VERSION)
+                    val abis = Build.SUPPORTED_ABIS.map { it.lowercase() }
+                    val wantAbi = when {
+                        abis.any { it.contains("arm64") } -> "arm64-v8a"
+                        abis.any { it.contains("armeabi-v7a") } -> "armeabi-v7a"
+                        else -> "universal"
+                    }
+                    var dlUrl = ""
+                    var dlSize = 0L
+                    var univUrl = ""
+                    var univSize = 0L
+                    val assets = j.optJSONArray("assets")
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val a = assets.getJSONObject(i)
+                            val nm = a.optString("name").lowercase()
+                            if (!nm.endsWith(".apk")) continue
+                            val u = a.optString("browser_download_url")
+                            val sz = a.optLong("size", 0L)
+                            if (nm.contains(wantAbi)) { dlUrl = u; dlSize = sz }
+                            if (nm.contains("universal")) { univUrl = u; univSize = sz }
+                        }
+                    }
+                    if (dlUrl.isBlank()) { dlUrl = univUrl; dlSize = univSize }
                     pushJsEvent("update", JSONObject()
                         .put("checked", true)
                         .put("has_update", hasUpd)
                         .put("latest_version", latest.ifBlank { APP_VERSION })
+                        .put("download_url", dlUrl)
+                        .put("asset_size", dlSize)
                         .put("release_url", j.optString("html_url").ifBlank { "$GITHUB_URL/releases/latest" })
                     )
                 } catch (_: Exception) {
                     pushJsEvent("update", JSONObject().put("checked", true).put("has_update", false).put("error", "1"))
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun downloadAndInstallUpdate(urlStr: String, version: String) {
+            if (downloadingUpdate) return
+            if (!urlStr.startsWith("https://") && !urlStr.startsWith("http://")) {
+                pushJsEvent("update_progress", JSONObject()
+                    .put("status", "error")
+                    .put("error", if (isEnglish()) "Invalid update link" else "لینک آپدیت معتبر نیست")
+                )
+                return
+            }
+            downloadingUpdate = true
+            scope.launch(Dispatchers.IO) {
+                val safeVer = version.replace(Regex("[^0-9A-Za-z._-]"), "").ifBlank { "latest" }
+                val updDir = File(cacheDir, "updates").apply { if (!exists()) mkdirs() }
+                val apkFile = File(updDir, "HidiRay-v$safeVer.apk")
+                val partFile = File(updDir, "HidiRay-v$safeVer.apk.part")
+                try {
+                    pushJsEvent("update_progress", JSONObject()
+                        .put("status", "downloading").put("percent", 1)
+                        .put("downloaded_bytes", 0L).put("total_bytes", 0L).put("version", safeVer)
+                    )
+                    var currentUrl = urlStr
+                    var conn: HttpURLConnection? = null
+                    for (hop in 0 until 6) {
+                        val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 15000
+                            readTimeout = 30000
+                            instanceFollowRedirects = false
+                            setRequestProperty("User-Agent", "HidiRay/$APP_VERSION")
+                        }
+                        val code = c.responseCode
+                        if (code in listOf(301, 302, 303, 307, 308)) {
+                            val loc = c.getHeaderField("Location") ?: break
+                            c.disconnect()
+                            currentUrl = URL(URL(currentUrl), loc).toString()
+                        } else {
+                            conn = c
+                            break
+                        }
+                    }
+                    if (conn == null || conn.responseCode !in 200..299) {
+                        throw IllegalStateException("HTTP ${conn?.responseCode ?: 0}")
+                    }
+                    val total = conn.contentLengthLong.coerceAtLeast(0L)
+                    var done = 0L
+                    var lastEmit = 0L
+                    conn.inputStream.use { inp ->
+                        FileOutputStream(partFile).use { out ->
+                            val buf = ByteArray(32768)
+                            while (true) {
+                                val n = inp.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                done += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmit >= 220L) {
+                                    val pct = if (total > 0L) ((done * 100L) / total).toInt().coerceIn(1, 99) else 50
+                                    pushJsEvent("update_progress", JSONObject()
+                                        .put("status", "downloading")
+                                        .put("percent", pct)
+                                        .put("downloaded_bytes", done)
+                                        .put("total_bytes", total)
+                                        .put("version", safeVer)
+                                    )
+                                    lastEmit = now
+                                }
+                            }
+                        }
+                    }
+                    conn.disconnect()
+                    if (!partFile.exists() || partFile.length() < 3_000_000L) {
+                        partFile.delete()
+                        throw IllegalStateException(if (isEnglish()) "Incomplete APK download" else "دانلود فایل آپدیت ناقص بود")
+                    }
+                    if (apkFile.exists()) apkFile.delete()
+                    partFile.renameTo(apkFile)
+                    pushJsEvent("update_progress", JSONObject()
+                        .put("status", "ready")
+                        .put("percent", 100)
+                        .put("downloaded_bytes", apkFile.length())
+                        .put("total_bytes", apkFile.length())
+                        .put("version", safeVer)
+                    )
+                    installApkFile(apkFile)
+                } catch (e: Exception) {
+                    try { partFile.delete() } catch (_: Exception) {}
+                    pushJsEvent("update_progress", JSONObject()
+                        .put("status", "error")
+                        .put("error", e.message ?: if (isEnglish()) "Download failed" else "خطا در دانلود آپدیت")
+                    )
+                } finally {
+                    downloadingUpdate = false
                 }
             }
         }

@@ -111,11 +111,19 @@ html[data-theme="cyber_neon"] .btn-p, html[data-theme="volcanic"] .btn-p { color
 .free-box { display: flex; flex-direction: column; gap: 8px; }
 .free-head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 800; }
 .free-tag { font-size: 10.5px; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border-strong); }
-.free-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.free-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .free-btn { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 6px; border-radius: 12px; border: 1.5px solid var(--border); background: color-mix(in srgb, var(--surface-2) 72%, transparent); color: var(--text); cursor: pointer; transition: all .18s ease; }
 .free-btn:active { transform: scale(.95); }
 .free-btn strong { font-size: 12.5px; font-weight: 800; }
 .free-btn span { font-size: 10px; color: var(--muted); }
+.free-btn .fp { font-size: 9.5px; font-weight: 800; padding: 1px 6px; border-radius: 99px; background: rgba(34,197,94,.18); color: #22c55e; font-family: monospace; direction: ltr; }
+.free-btn .fp.bad { background: rgba(239,68,68,.18); color: #ef4444; }
+.health-strip { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 10px; border-radius: 10px; font-size: 11.5px; font-weight: 700; background: rgba(34,197,94,.15); border: 1px solid rgba(34,197,94,.38); color: #22c55e; }
+.health-strip.bad { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.38); color: #ef4444; }
+.upd-prog { width: 100%; display: none; align-items: center; gap: 8px; margin-top: 6px; }
+.upd-prog.show { display: flex; }
+.upd-track { flex: 1; height: 6px; border-radius: 99px; background: var(--input); overflow: hidden; }
+.upd-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .2s; }
 .free-btn.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 18px var(--accent-soft); }
 .free-btn.active strong { color: var(--accent); }
 /* Multi-Layer Orbital Connect Shield */
@@ -226,9 +234,15 @@ html.lite *, html.lite *::before, html.lite *::after { backdrop-filter: none !im
       <button class="btn btn-p btn-sm" id="btnAdd"></button>
     </div>
   </header>
-  <div class="upd-bar" id="updBar">
-    <span id="updTxt"></span>
-    <button class="btn btn-p btn-sm" id="btnUpdGo" data-k="download"></button>
+  <div class="upd-bar" id="updBar" style="flex-direction:column;align-items:stretch">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%">
+      <span id="updTxt"></span>
+      <button class="btn btn-p btn-sm" id="btnUpdGo" data-k="download"></button>
+    </div>
+    <div class="upd-prog" id="updProg">
+      <div class="upd-track"><div class="upd-fill" id="updFill"></div></div>
+      <span id="updPct" style="font-size:11px;font-family:monospace;direction:ltr;color:var(--accent)">0%</span>
+    </div>
   </div>
   <main class="main" id="view"></main>
   <nav class="bnav" id="bnav">
@@ -274,8 +288,10 @@ const DICT = {
     del:"حذف", refresh:"بروزرسانی", creator:"ساخته‌شده توسط",
     pasteHint:"لینک اشتراک یا کانفیگ را اینجا جای‌گذاری کنید...",
     clipEmpty:"کلیپ‌بورد خالی است", newVer:"🚀 نسخه جدید",
-    download:"دانلود", noReach:"پاسخی دریافت نشد",
+    download:"دانلود و نصب", downloading:"در حال دانلود...",
+    noReach:"پاسخی دریافت نشد",
     freeTitle:"اتصال رایگان بدون کانفیگ", freeTag:"رایگان",
+    health:"تست پینگ و سلامت", healthOk:"اتصال سالم", healthBad:"عدم پاسخ",
     quickCfgs:"دسترسی سریع کانفیگ‌ها", searchHint:"جستجوی سریع کانفیگ..."
   },
   en: {
@@ -288,13 +304,15 @@ const DICT = {
     del:"Delete", refresh:"Refresh", creator:"Created by",
     pasteHint:"Paste subscription link or config...",
     clipEmpty:"Clipboard is empty", newVer:"🚀 New version",
-    download:"Download", noReach:"No reachable servers",
+    download:"Download & Install", downloading:"Downloading...",
+    noReach:"No reachable servers",
     freeTitle:"Free No-Config Connect", freeTag:"FREE",
+    health:"Ping & Health", healthOk:"Healthy", healthBad:"Unreachable",
     quickCfgs:"Quick Configs", searchHint:"Quick search configs..."
   }
 };
 const B = window.AndroidBridge;
-let S = { view:"home", cfgTab:"manual", homeSearch:"", version:"2.2.0", author:"DarkManix", github:"https://github.com/darkmanix138-stack/hidiray", state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0,active_builtin_mode:""}, settings:{theme:"midnight",language:"fa",bypass_iran:true,lite_mode:false,selected_builtin_mode:""}, configs:[], subscriptions:[], groups:[], update:null };
+let S = { view:"home", cfgTab:"manual", homeSearch:"", version:"2.3.0", author:"DarkManix", github:"https://github.com/darkmanix138-stack/hidiray", state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0,active_builtin_mode:""}, settings:{theme:"midnight",language:"fa",bypass_iran:true,lite_mode:false,selected_builtin_mode:""}, configs:[], subscriptions:[], groups:[], update:null, health:null, bPings:{} };
 function L() { return S.settings.language === "en" ? "en" : "fa"; }
 function T(k) { return (DICT[L()] && DICT[L()][k]) || k; }
 function esc(s) { return String(s||"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[m])); }
@@ -414,19 +432,22 @@ function renderHome(v) {
   const q = (S.homeSearch || "").trim().toLowerCase();
   const sorted = sortByPing(S.configs).filter(c => !q || (c.name||"").toLowerCase().includes(q) || (c.address||"").toLowerCase().includes(q));
   const quickList = sorted.slice(0, 12);
-  const activeName = activeB==="masque1" ? "MASQUE 1" : activeB==="masque2" ? "MASQUE 2" : activeB==="gool" ? "Gool" : (sel ? sel.name : T("noCfg"));
-  const activeSub = activeB==="masque1" ? "DE • HTTP/3 + HTTP/2 • FREE" : activeB==="masque2" ? "DE • HTTP/2 Anti-DPI • FREE" : activeB==="gool" ? "WARP-in-MASQUE • FREE" : (sel ? `${sel.protocol.toUpperCase()} • ${sel.address}:${sel.port}` : "—");
+  const activeName = activeB==="masque1" ? "MASQUE 1" : activeB==="masque2" ? "MASQUE 2" : activeB==="psiphon" ? "Psiphon" : activeB==="gool" ? "Gool" : (sel ? sel.name : T("noCfg"));
+  const activeSub = activeB==="masque1" ? "DE • HTTP/3 + HTTP/2 • FREE" : activeB==="masque2" ? "DE • HTTP/2 Anti-DPI • FREE" : activeB==="psiphon" ? "DE • Psiphon Anti-DPI • FREE" : activeB==="gool" ? "WARP-in-MASQUE • FREE" : (sel ? `${sel.protocol.toUpperCase()} • ${sel.address}:${sel.port}` : "—");
+  const fp = k => { const x = S.bPings && S.bPings[k]; return x===undefined ? "" : (x>0 ? `<em class="fp">${x} ms</em>` : `<em class="fp bad">✕</em>`); };
   v.innerHTML = `
     <section class="card free-box">
       <div class="free-head">
         <span>⚡ ${T("freeTitle")}</span>
-        <span class="free-tag">${T("freeTag")}</span>
+        <button class="btn btn-s btn-sm" id="btnFreeHealth">🩺 ${T("health")}</button>
       </div>
       <div class="free-grid">
-        <button class="free-btn ${activeB==="masque1"?"active":""}" data-builtin="masque1"><strong>MASQUE 1</strong><span>🇩🇪 DE</span></button>
-        <button class="free-btn ${activeB==="masque2"?"active":""}" data-builtin="masque2"><strong>MASQUE 2</strong><span>🇩🇪 DE</span></button>
-        <button class="free-btn ${activeB==="gool"?"active":""}" data-builtin="gool"><strong>Gool</strong><span>WARP+</span></button>
+        <button class="free-btn ${activeB==="masque1"?"active":""}" data-builtin="masque1"><strong>MASQUE 1</strong><span>🇩🇪 DE</span>${fp("masque1")}</button>
+        <button class="free-btn ${activeB==="masque2"?"active":""}" data-builtin="masque2"><strong>MASQUE 2</strong><span>🇩🇪 DE</span>${fp("masque2")}</button>
+        <button class="free-btn ${activeB==="gool"?"active":""}" data-builtin="gool"><strong>Gool</strong><span>WARP+</span>${fp("gool")}</button>
+        <button class="free-btn ${activeB==="psiphon"?"active":""}" data-builtin="psiphon"><strong>Psiphon</strong><span>🇩🇪 DE</span>${fp("psiphon")}</button>
       </div>
+      ${S.health && S.health.via_proxy ? `<div class="health-strip ${S.health.healthy?"":"bad"}"><span>${S.health.healthy ? "✅ "+T("healthOk") : "❌ "+T("healthBad")}</span><span style="font-family:monospace;direction:ltr">${S.health.ping_ms>0?S.health.ping_ms+" ms":"—"}${S.health.country_code?" • "+S.health.country_code:""}${S.health.ip?" • "+esc(S.health.ip):""}</span></div>` : ""}
     </section>
     <section class="card hero">
       <div class="stage ${isOn?"on":""}">
@@ -475,11 +496,14 @@ function renderHome(v) {
   };
   v.querySelectorAll("[data-builtin]").forEach(btn => btn.onclick = () => {
     const mode = btn.dataset.builtin;
+    S.health = null;
     if(B) {
       loadBoot(JSON.parse(B.selectConfig("builtin:" + mode)));
       B.connect("builtin:" + mode);
     }
   });
+  const btnFH = document.getElementById("btnFreeHealth");
+  if(btnFH) btnFH.onclick = () => { toast("🩺 ..."); B && B.testHealth(); };
   document.getElementById("btnGoCfgs").onclick = () => { S.view="configs"; render(); };
   document.getElementById("btnPingBest").onclick = () => { toast("⚡ ..."); B && B.pingConfigs("[]", false); };
   document.getElementById("btnConnBest").onclick = () => { toast("🏆 ..."); B && B.pingConfigs("[]", true); };
@@ -627,7 +651,18 @@ document.getElementById("btnClip").onclick = () => {
   B.importText(txt, gid, sid);
 };
 document.getElementById("btnAdd").onclick = () => openQuickImport();
-document.getElementById("btnUpdGo").onclick = () => { B && B.openUrl((S.update && S.update.release_url) || S.github+"/releases/latest"); };
+document.getElementById("btnUpdGo").onclick = () => {
+  if(!B || !S.update) return;
+  const dl = S.update.download_url || "";
+  if(dl) {
+    document.getElementById("btnUpdGo").disabled = true;
+    document.getElementById("btnUpdGo").textContent = T("downloading");
+    document.getElementById("updProg").classList.add("show");
+    B.downloadAndInstallUpdate(dl, S.update.latest_version || "");
+  } else {
+    B.openUrl(S.update.release_url || S.github+"/releases/latest");
+  }
+};
 document.querySelectorAll(".bnav-btn").forEach(b=>b.onclick=()=>{ S.view=b.dataset.v; render(); });
 
 window.onAndroidEvent = function(ev) {
@@ -651,11 +686,44 @@ window.onAndroidEvent = function(ev) {
     loadBoot(ev.data.bootstrap);
     if(ev.data.best_ms > 0) toast("🏆 " + ev.data.best_ms + " ms");
     else toast(T("noReach"));
+  } else if(ev.type === "health_result") {
+    S.health = ev.data;
+    if(ev.data.builtin_pings) S.bPings = ev.data.builtin_pings;
+    if(S.view === "home") renderHome(document.getElementById("view"));
+    if(ev.data.via_proxy) {
+      toast(ev.data.healthy ? `✅ ${T("healthOk")} • ${ev.data.ping_ms} ms` : `❌ ${T("healthBad")}`);
+    } else {
+      toast(ev.data.healthy ? `✅ ${T("health")}` : `❌ ${T("healthBad")}`);
+    }
   } else if(ev.type === "update") {
     S.update = ev.data;
     if(ev.data.has_update) {
       document.getElementById("updTxt").textContent = T("newVer") + " v" + ev.data.latest_version;
+      document.getElementById("btnUpdGo").disabled = false;
+      document.getElementById("btnUpdGo").textContent = T("download");
       document.getElementById("updBar").classList.add("show");
+    }
+  } else if(ev.type === "update_progress") {
+    const p = ev.data || {};
+    const bar = document.getElementById("updBar"), prog = document.getElementById("updProg"), fill = document.getElementById("updFill"), pct = document.getElementById("updPct"), btn = document.getElementById("btnUpdGo");
+    bar.classList.add("show");
+    if(p.status === "downloading") {
+      prog.classList.add("show");
+      fill.style.width = Math.max(2, Math.min(100, p.percent||0)) + "%";
+      pct.textContent = (p.percent||0) + "%";
+      btn.disabled = true;
+      btn.textContent = (p.percent||0) + "%";
+    } else if(p.status === "ready") {
+      prog.classList.add("show");
+      fill.style.width = "100%";
+      pct.textContent = "100%";
+      btn.disabled = false;
+      btn.textContent = T("download");
+    } else if(p.status === "error") {
+      prog.classList.remove("show");
+      btn.disabled = false;
+      btn.textContent = T("download");
+      toast(p.error || T("pingErr"));
     }
   }
 };

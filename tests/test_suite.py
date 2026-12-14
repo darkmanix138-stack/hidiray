@@ -614,15 +614,21 @@ class TestDatabaseAndServer(unittest.TestCase):
                     with urllib.request.urlopen(r, timeout=10) as resp:
                         return resp.status, json.loads(resp.read().decode())
 
-                # Bootstrap exposes version 2.2.0, groups, update, builtin_profiles
+                # Bootstrap exposes version 2.3.0, groups, update, update_download, builtin_profiles (incl. psiphon)
                 st, boot = req("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                self.assertEqual(boot["version"], "2.2.0")
+                self.assertEqual(boot["version"], "2.3.0")
                 self.assertIn("groups", boot)
                 self.assertIn("update", boot)
+                self.assertIn("update_download", boot)
                 self.assertIn("builtin_profiles", boot)
                 b_ids = [p["id"] for p in boot["builtin_profiles"]]
-                self.assertEqual(b_ids, ["masque1", "masque2", "gool"])
+                self.assertEqual(b_ids, ["masque1", "masque2", "gool", "psiphon"])
+
+                # Verify /api/update/status endpoint works cleanly
+                st_u, upd_st = req("GET", "/api/update/status")
+                self.assertEqual(st_u, 200)
+                self.assertEqual(upd_st["status"], "idle")
 
                 # Verify sing-box TUN config excludes builtin helper processes to prevent routing loops
                 sb_tun = build_singbox_config(

@@ -300,6 +300,90 @@ def test_active_delay(http_port: int, test_url: str = "https://www.gstatic.com/g
     return _http_via_local_proxy(http_port, test_url, timeout=timeout, probes=2)
 
 
+def probe_builtin_gateways(tun_active: bool = False) -> dict[str, int]:
+    """Quickly probe real TCP/TLS reachability from the user's current ISP to free-mode endpoints."""
+    phys_idx = _get_physical_if_index() if tun_active else 0
+    targets = {
+        "masque1": [("162.159.198.2", 443), ("162.159.198.2", 4443), ("162.159.197.2", 443)],
+        "masque2": [("162.159.198.2", 8443), ("162.159.198.2", 443), ("162.159.198.1", 443)],
+        "gool": [("162.159.192.1", 443), ("162.159.198.2", 443), ("188.114.97.2", 443)],
+        "psiphon": [("www.cloudflare.com", 443), ("github.com", 443), ("151.101.1.69", 443)],
+    }
+
+    def _probe_group(pairs: list[tuple[str, int]]) -> int:
+        best = -1
+        for host, port in pairs:
+            ms = test_tcp_ping(host, port, timeout=2.5, samples=1, tun_active=tun_active, phys_if_index=phys_idx)
+            if ms > 0 and (best == -1 or ms < best):
+                best = ms
+                if ms < 350:
+                    break
+        return best
+
+    out: dict[str, int] = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {pool.submit(_probe_group, pairs): name for name, pairs in targets.items()}
+        for fut in as_completed(futs):
+            name = futs[fut]
+            try:
+                out[name] = fut.result()
+            except Exception:
+                out[name] = -1
+    return out
+
+
+def check_connection_health(
+    http_port: int | None = None,
+    test_url: str = "https://www.gstatic.com/generate_204",
+    tun_active: bool = False,
+) -> dict[str, Any]:
+    """Run a comprehensive real Ping & Health check (active tunnel Google/YouTube/IP + built-in gateway reachability)."""
+    res: dict[str, Any] = {
+        "ok": False,
+        "healthy": False,
+        "via_proxy": bool(http_port),
+        "ping_ms": -1,
+        "google_ms": -1,
+        "youtube_ms": -1,
+        "ip": "",
+        "country_code": "",
+        "country": "",
+        "city": "",
+        "isp": "",
+        "builtin_pings": {},
+    }
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_builtin = pool.submit(probe_builtin_gateways, tun_active)
+        if http_port:
+            f_google = pool.submit(_http_via_local_proxy, http_port, test_url, 6.5, 2)
+            f_yt = pool.submit(_http_via_local_proxy, http_port, "https://www.youtube.com/generate_204", 6.5, 1)
+            f_ip = pool.submit(check_external_ip, http_port, 6.5)
+
+            g_ms = f_google.result()
+            y_ms = f_yt.result()
+            ip_info = f_ip.result()
+            res["google_ms"] = g_ms
+            res["youtube_ms"] = y_ms
+            valid = [m for m in (g_ms, y_ms) if m > 0]
+            res["ping_ms"] = min(valid) if valid else -1
+            res["healthy"] = bool(valid)
+            res["ok"] = bool(valid)
+            if ip_info.get("ok"):
+                res["ip"] = ip_info.get("ip", "")
+                res["country_code"] = ip_info.get("country_code", "")
+                res["country"] = ip_info.get("country", "")
+                res["city"] = ip_info.get("city", "")
+                res["isp"] = ip_info.get("isp", "")
+        res["builtin_pings"] = f_builtin.result()
+        if not http_port:
+            valid_b = [m for m in res["builtin_pings"].values() if m > 0]
+            res["ping_ms"] = min(valid_b) if valid_b else -1
+            res["healthy"] = bool(valid_b)
+            res["ok"] = True
+    return res
+
+
 def _run_batch_via_xray(
     configs: list[dict[str, Any]],
     xray_path: Path,

@@ -192,6 +192,7 @@ class HidiRayVpnService : VpnService() {
         val label = when (mode) {
             "masque1" -> "MASQUE 1"
             "masque2" -> "MASQUE 2"
+            "psiphon" -> "Psiphon"
             else -> "Gool"
         }
 
@@ -279,6 +280,45 @@ class HidiRayVpnService : VpnService() {
                         ),
                         "psiphon is ready",
                         50_000L
+                    )
+                )
+            }
+            "psiphon" -> {
+                val pBase = listOf(
+                    bin.absolutePath,
+                    "--native-lib-dir", nativeDir.absolutePath,
+                    "--perf", "low",
+                    "--psiphon-only"
+                )
+                listOf(
+                    AetherStage(
+                        pBase + listOf(
+                            "--psiphon-mode", "auto",
+                            "--psiphon-region", "DE",
+                            "--psiphon-dir", File(workDir, "ps_only_de").absolutePath,
+                            "--bind", bindMain
+                        ),
+                        "psiphon is ready",
+                        42_000L
+                    ),
+                    AetherStage(
+                        pBase + listOf(
+                            "--psiphon-mode", "cdn",
+                            "--psiphon-region", "DE",
+                            "--psiphon-dir", File(workDir, "ps_only_cdn").absolutePath,
+                            "--bind", bindMain
+                        ),
+                        "psiphon is ready",
+                        45_000L
+                    ),
+                    AetherStage(
+                        pBase + listOf(
+                            "--psiphon-mode", "auto",
+                            "--psiphon-dir", File(workDir, "ps_only_any").absolutePath,
+                            "--bind", bindMain
+                        ),
+                        "psiphon is ready",
+                        42_000L
                     )
                 )
             }
@@ -421,6 +461,7 @@ class HidiRayVpnService : VpnService() {
         activeConfigName = when (builtinMode) {
             "masque1" -> "MASQUE 1"
             "masque2" -> "MASQUE 2"
+            "psiphon" -> "Psiphon"
             "gool" -> "Gool"
             else -> normalCfg!!.optString("name")
         }

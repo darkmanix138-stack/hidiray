@@ -189,15 +189,21 @@
         </div>
       </header>
 
-      <!-- Global Top Update Notification Banner (shown automatically when a newer GitHub version is released) -->
+      <!-- Global Top Update Notification Banner (In-App Download & Auto-Install) -->
       <div id="updateBanner" class="update-banner hidden">
-        <div class="update-banner-text">
-          <span class="update-pulse-dot"></span>
-          <span id="updateBannerMsg">نسخه جدید HidiRay منتشر شد!</span>
+        <div class="update-banner-main">
+          <div class="update-banner-text">
+            <span class="update-pulse-dot"></span>
+            <span id="updateBannerMsg">نسخه جدید HidiRay منتشر شد!</span>
+          </div>
+          <div class="update-banner-actions">
+            <button class="btn btn-primary btn-xs" id="btnBannerUpdateNow" data-i18n="updateBtn">دانلود و نصب آپدیت</button>
+            <button class="icon-btn" id="btnBannerDismiss" title="Close">✕</button>
+          </div>
         </div>
-        <div class="update-banner-actions">
-          <button class="btn btn-primary btn-xs" id="btnBannerUpdateNow" data-i18n="updateBtn">دانلود و آپدیت</button>
-          <button class="icon-btn" id="btnBannerDismiss" title="Close">✕</button>
+        <div id="updateProgressWrap" class="update-progress-wrap hidden">
+          <div class="update-progress-track"><div id="updateProgressFill" class="update-progress-fill"></div></div>
+          <span id="updateProgressMeta" class="update-progress-meta ltr">0%</span>
         </div>
       </div>
 

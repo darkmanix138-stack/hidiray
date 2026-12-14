@@ -27,10 +27,14 @@
 
   const S = {
     view: "home",
-    version: "2.2.0",
+    version: "2.3.0",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "2.2.0", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "2.3.0", download_url: "", release_url: "" },
+    updateDl: { status: "idle", percent: 0, downloaded_bytes: 0, total_bytes: 0, speed_bps: 0, version: "", error: "" },
+    healthBusy: false,
+    healthInfo: null,
+    builtinPings: {},
     updateDismissed: false,
     checkingUpdate: false,
     state: { status: "disconnected", proxy_mode: "system", active_builtin_mode: "", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },
@@ -96,6 +100,7 @@
     S.author = data.author || S.author;
     S.github = data.github || S.github;
     S.updateInfo = data.update || S.updateInfo;
+    S.updateDl = data.update_download || S.updateDl;
     S.state = data.state || S.state;
     S.settings = data.settings || {};
     S.subscriptions = data.subscriptions || [];
@@ -254,6 +259,20 @@
       } catch {}
     });
 
+    es.addEventListener("update_progress", (ev) => {
+      try {
+        S.updateDl = JSON.parse(ev.data);
+        if (S.updateDl.status === "downloading" || S.updateDl.status === "installing" || S.updateDl.status === "ready") {
+          S.updateDismissed = false;
+        }
+        renderUpdateBanner();
+        if (S.view === "settings") renderSettings();
+        if (S.updateDl.status === "error" && S.updateDl.error) {
+          window.toast(S.updateDl.error, "error", 5000);
+        }
+      } catch {}
+    });
+
     es.onerror = () => {
       // Browser EventSource reconnects automatically
     };
@@ -279,13 +298,103 @@
   function renderUpdateBanner() {
     const banner = document.getElementById("updateBanner");
     const msg = document.getElementById("updateBannerMsg");
+    const btn = document.getElementById("btnBannerUpdateNow");
+    const progWrap = document.getElementById("updateProgressWrap");
+    const progFill = document.getElementById("updateProgressFill");
+    const progMeta = document.getElementById("updateProgressMeta");
     if (!banner || !msg) return;
     const info = S.updateInfo || {};
-    if (info.has_update && !S.updateDismissed) {
-      msg.textContent = `🚀 ${window.t("updateAvailable")}: v${info.latest_version}`;
+    const dl = S.updateDl || { status: "idle", percent: 0 };
+    const activeDl = dl.status === "downloading" || dl.status === "ready" || dl.status === "installing";
+    if ((info.has_update || activeDl) && !S.updateDismissed) {
+      if (dl.status === "downloading") {
+        msg.textContent = `⬇️ ${window.t("updateDownloading")} v${dl.version || info.latest_version}...`;
+        if (btn) { btn.disabled = true; btn.textContent = `${dl.percent || 0}%`; }
+        if (progWrap) progWrap.classList.remove("hidden");
+        if (progFill) progFill.style.width = `${Math.max(2, Math.min(100, dl.percent || 0))}%`;
+        if (progMeta) {
+          const doneStr = window.FMT.bytes(dl.downloaded_bytes || 0);
+          const totStr = dl.total_bytes ? ` / ${window.FMT.bytes(dl.total_bytes)}` : "";
+          progMeta.textContent = `${dl.percent || 0}% • ${doneStr}${totStr}`;
+        }
+      } else if (dl.status === "installing") {
+        msg.textContent = `⚙️ ${window.t("updateInstalling")}`;
+        if (btn) { btn.disabled = true; btn.textContent = "⏳"; }
+        if (progWrap) progWrap.classList.remove("hidden");
+        if (progFill) progFill.style.width = "100%";
+        if (progMeta) progMeta.textContent = "100%";
+      } else if (dl.status === "ready") {
+        msg.textContent = `✅ v${dl.version || info.latest_version} — ${window.t("updateReadyBtn")}`;
+        if (btn) { btn.disabled = false; btn.textContent = window.t("updateReadyBtn"); }
+        if (progWrap) progWrap.classList.remove("hidden");
+        if (progFill) progFill.style.width = "100%";
+        if (progMeta) progMeta.textContent = "100%";
+      } else {
+        msg.textContent = `🚀 ${window.t("updateAvailable")}: v${info.latest_version}`;
+        if (btn) { btn.disabled = false; btn.textContent = window.t("updateBtn"); }
+        if (progWrap) progWrap.classList.add("hidden");
+      }
       banner.classList.remove("hidden");
     } else {
       banner.classList.add("hidden");
+    }
+  }
+
+  async function startInAppUpdate() {
+    try {
+      const dl = S.updateDl || {};
+      if (dl.status === "downloading" || dl.status === "installing") return;
+      if (dl.status === "ready" && dl.file_path) {
+        await window.API.post("/api/update/install", {});
+        return;
+      }
+      S.updateDismissed = false;
+      const st = await window.API.post("/api/update/download", { auto_install: true });
+      S.updateDl = st;
+      renderUpdateBanner();
+      if (S.view === "settings") renderSettings();
+    } catch (e) {
+      window.toast(e.message || window.t("updateCheckFailed"), "error", 5000);
+    }
+  }
+
+  async function runHealthCheck() {
+    if (S.healthBusy) return;
+    S.healthBusy = true;
+    if (S.view === "home") renderHome();
+    try {
+      const res = await window.API.post("/api/test/health", {});
+      S.healthInfo = res;
+      if (res.builtin_pings) S.builtinPings = res.builtin_pings;
+      if (res.via_proxy) {
+        S.activePingMs = res.ping_ms;
+        if (res.ip) {
+          S.ipInfo = {
+            ok: true,
+            ip: res.ip,
+            country: res.country,
+            country_code: res.country_code,
+            city: res.city,
+            isp: res.isp,
+            via_proxy: true,
+          };
+        }
+        if (res.healthy) {
+          const loc = res.country_code ? ` • ${res.country_code}` : "";
+          window.toast(`✅ ${window.t("healthOk")} • ${res.ping_ms} ms${loc}`);
+        } else {
+          window.toast(`❌ ${window.t("healthBad")}`, "error", 4000);
+        }
+      } else if (res.healthy) {
+        window.toast(`✅ ${window.t("healthGatewaysOk")} • ${res.ping_ms} ms`);
+      } else {
+        window.toast(`❌ ${window.t("healthBad")}`, "warn", 4000);
+      }
+    } catch (e) {
+      window.toast(e.message || window.t("healthBad"), "error", 4000);
+    } finally {
+      S.healthBusy = false;
+      if (S.view === "home") renderHome();
     }
   }
 
@@ -542,10 +651,7 @@
     }
     const updNowBtn = document.getElementById("btnBannerUpdateNow");
     if (updNowBtn) {
-      updNowBtn.onclick = () => {
-        const target = (S.updateInfo && (S.updateInfo.download_url || S.updateInfo.release_url)) || `${S.github}/releases/latest`;
-        window.API.post("/api/system/open-url", { url: target }).catch(() => {});
-      };
+      updNowBtn.onclick = () => startInAppUpdate();
     }
     const updDisBtn = document.getElementById("btnBannerDismiss");
     if (updDisBtn) {
@@ -914,8 +1020,18 @@
     const activeBuiltin = (isConn || isBusy)
       ? (S.state.active_builtin_mode || "")
       : (S.settings.selected_builtin_mode || "");
-    const builtinNames = { masque1: "MASQUE 1", masque2: "MASQUE 2", gool: "Gool" };
-    const builtinSubs = { masque1: "🇩🇪 DE • HTTP/3 + HTTP/2 • FREE", masque2: "🇩🇪 DE • HTTP/2 Anti-DPI • FREE", gool: "WARP-in-MASQUE • FREE" };
+    const builtinNames = { masque1: "MASQUE 1", masque2: "MASQUE 2", gool: "Gool", psiphon: "Psiphon" };
+    const builtinSubs = {
+      masque1: "🇩🇪 DE • HTTP/3 + HTTP/2 • FREE",
+      masque2: "🇩🇪 DE • HTTP/2 Anti-DPI • FREE",
+      gool: "WARP-in-MASQUE • FREE",
+      psiphon: "🇩🇪 DE • Psiphon Anti-DPI • FREE",
+    };
+    const renderBp = (k) => {
+      const v = S.builtinPings ? S.builtinPings[k] : undefined;
+      if (v === undefined) return "";
+      return v > 0 ? `<span class="free-mode-ping ltr">${v} ms</span>` : `<span class="free-mode-ping bad">✕</span>`;
+    };
     // If selected config belongs to a custom group, keep homeGroupId synced unless user chose a sub
     if (activeSubId) {
       S.homeGroupId = null;
@@ -977,26 +1093,45 @@
 
         <!-- Left Hero Card (Hiddify Power Button + Free Built-in Modes + Source Switcher) -->
         <section class="card hero-card ${isConn ? "is-connected" : ""}">
-          <!-- Free Configless Modes (MASQUE 1, MASQUE 2, Gool) -->
+          <!-- Free Configless Modes (MASQUE 1, MASQUE 2, Gool, Psiphon) -->
           <div class="free-modes-bar">
             <div class="free-modes-head">
               <span>⚡ ${window.t("freeConnectTitle")}</span>
-              <span class="free-pill-tag">${window.t("freeBadge")}</span>
+              <div style="display:flex;align-items:center;gap:6px">
+                <button type="button" class="btn btn-secondary btn-xs" id="btnFreeHealth" ${S.healthBusy ? "disabled" : ""}>
+                  🩺 ${S.healthBusy ? window.t("healthTesting") : window.t("healthCheckBtn")}
+                </button>
+                <span class="free-pill-tag">${window.t("freeBadge")}</span>
+              </div>
             </div>
             <div class="free-modes-grid">
               <button type="button" class="free-mode-btn ${activeBuiltin === "masque1" ? "active" : ""}" data-builtin-mode="masque1">
                 <span class="free-mode-name">MASQUE 1</span>
                 <span class="free-mode-sub">🇩🇪 DE • QUIC</span>
+                ${renderBp("masque1")}
               </button>
               <button type="button" class="free-mode-btn ${activeBuiltin === "masque2" ? "active" : ""}" data-builtin-mode="masque2">
                 <span class="free-mode-name">MASQUE 2</span>
                 <span class="free-mode-sub">🇩🇪 DE • TCP</span>
+                ${renderBp("masque2")}
               </button>
               <button type="button" class="free-mode-btn ${activeBuiltin === "gool" ? "active" : ""}" data-builtin-mode="gool">
                 <span class="free-mode-name">Gool</span>
                 <span class="free-mode-sub">WARP-in-MASQUE</span>
+                ${renderBp("gool")}
+              </button>
+              <button type="button" class="free-mode-btn ${activeBuiltin === "psiphon" ? "active" : ""}" data-builtin-mode="psiphon">
+                <span class="free-mode-name">Psiphon</span>
+                <span class="free-mode-sub">🇩🇪 DE • Anti-DPI</span>
+                ${renderBp("psiphon")}
               </button>
             </div>
+            ${S.healthInfo && S.healthInfo.via_proxy ? `
+              <div class="health-result-strip ${S.healthInfo.healthy ? "" : "bad"}">
+                <span>${S.healthInfo.healthy ? "✅ " + window.t("healthOk") : "❌ " + window.t("healthBad")}</span>
+                <span class="ltr">${S.healthInfo.ping_ms > 0 ? S.healthInfo.ping_ms + " ms" : "—"}${S.healthInfo.country_code ? " • " + S.healthInfo.country_code : ""}${S.healthInfo.ip ? " • " + window.FMT.esc(S.healthInfo.ip) : ""}</span>
+              </div>
+            ` : ""}
           </div>
 
           <div class="source-selector-row">
@@ -1073,8 +1208,8 @@
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-              ${!activeBuiltin ? `<span id="homeActivePing">${S.activePingMs !== null ? window.FMT.pingHtml(S.activePingMs) : (selectedCfg ? window.FMT.pingHtml(selectedCfg.tcp_ping) : "")}</span>` : ""}
-              ${!activeBuiltin && selectedCfg ? `<button class="btn btn-secondary btn-xs" id="btnHomeTestDelay">${window.t("testDelay")}</button>` : ""}
+              <span id="homeActivePing">${S.activePingMs !== null ? window.FMT.pingHtml(S.activePingMs) : (!activeBuiltin && selectedCfg ? window.FMT.pingHtml(selectedCfg.tcp_ping) : "")}</span>
+              ${(isConn || selectedCfg) ? `<button class="btn btn-secondary btn-xs" id="btnHomeTestDelay">${isConn ? window.t("healthCheckBtn") : window.t("testDelay")}</button>` : ""}
               <button class="btn btn-secondary btn-xs" id="btnHomeSwitch">${window.t("changeServer")}</button>
             </div>
           </div>
@@ -1149,9 +1284,12 @@
       btn.onclick = async () => {
         const mode = btn.getAttribute("data-builtin-mode");
         if (!mode) return;
+        S.healthInfo = null;
         await connectTo({ builtin_mode: mode });
       };
     });
+    const btnFreeHealth = document.getElementById("btnFreeHealth");
+    if (btnFreeHealth) btnFreeHealth.onclick = () => runHealthCheck();
 
     document.querySelectorAll(".source-chip").forEach((chip) => {
       chip.onclick = async () => {
@@ -1254,6 +1392,10 @@
     const btnDelay = document.getElementById("btnHomeTestDelay");
     if (btnDelay) {
       btnDelay.onclick = async () => {
+        if (S.state.status === "connected") {
+          await runHealthCheck();
+          return;
+        }
         btnDelay.disabled = true;
         try {
           const res = await window.API.post("/api/test/active", {});
@@ -2867,7 +3009,7 @@
           </div>
           <div class="toolbar-group">
             ${S.updateInfo && S.updateInfo.has_update
-              ? `<button class="btn btn-primary btn-sm" id="btnSettingsUpdateNow">🚀 ${window.t("updateBtn")}</button>`
+              ? `<button class="btn btn-primary btn-sm" id="btnSettingsUpdateNow" ${(S.updateDl && (S.updateDl.status === "downloading" || S.updateDl.status === "installing")) ? "disabled" : ""}>🚀 ${S.updateDl && S.updateDl.status === "downloading" ? `${S.updateDl.percent || 0}%` : S.updateDl && S.updateDl.status === "installing" ? window.t("updateInstalling") : window.t("updateBtn")}</button>`
               : ""}
             <button class="btn btn-indigo btn-sm" id="btnCheckUpdates" ${S.checkingUpdate ? "disabled" : ""}>
               🔄 ${S.checkingUpdate ? window.t("checkingUpdates") : window.t("checkUpdatesBtn")}
@@ -2892,10 +3034,7 @@
     if (chkUpdBtn) chkUpdBtn.onclick = () => runUpdateCheck(true);
     const setUpdNow = document.getElementById("btnSettingsUpdateNow");
     if (setUpdNow) {
-      setUpdNow.onclick = () => {
-        const target = (S.updateInfo && (S.updateInfo.download_url || S.updateInfo.release_url)) || `${S.github}/releases/latest`;
-        window.API.post("/api/system/open-url", { url: target }).catch(() => {});
-      };
+      setUpdNow.onclick = () => startInAppUpdate();
     }
     const ghBtn = document.getElementById("btnOpenGithub");
     if (ghBtn) ghBtn.onclick = () => window.API.post("/api/system/open-url", { url: S.github }).catch(() => {});
