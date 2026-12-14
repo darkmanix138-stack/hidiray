@@ -22,6 +22,8 @@ import java.io.FileOutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.InflaterInputStream
 
 class HidiRayVpnService : VpnService() {
 
@@ -75,8 +77,11 @@ class HidiRayVpnService : VpnService() {
     private var tunInterface: ParcelFileDescriptor? = null
     private var coreController: CoreController? = null
     private var helperProcess: Process? = null
+    @Volatile private var connectingProc: Process? = null
     private var helperDrainJob: Job? = null
     private var statsJob: Job? = null
+    private var tunnelJob: Job? = null
+    private val cancelFlag = AtomicBoolean(false)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -89,7 +94,9 @@ class HidiRayVpnService : VpnService() {
                 val cfgId = intent.getStringExtra(EXTRA_CONFIG_ID) ?: ""
                 val en = Storage(this).getSettings().optString("language") == "en"
                 startForegroundSafe(if (en) "Connecting..." else "در حال اتصال...", en)
-                scope.launch { startTunnel(cfgId) }
+                tunnelJob?.cancel()
+                cancelFlag.set(false)
+                tunnelJob = scope.launch { startTunnel(cfgId) }
                 return START_STICKY
             }
         }
@@ -171,9 +178,36 @@ class HidiRayVpnService : VpnService() {
         }
     }
 
+    private fun ensurePsiphonServers(workDir: File): File? {
+        val target = File(workDir, "psiphon-servers.txt")
+        if (target.exists() && target.length() > 50_000L) {
+            return target
+        }
+        return try {
+            val raw = assets.open("psiphon/servers.dat").use { inp ->
+                InflaterInputStream(inp).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }
+            val data = JSONObject(raw).optString("data", "")
+            if (data.length > 50_000) {
+                val part = File(workDir, "psiphon-servers.txt.part")
+                part.writeText(data, Charsets.UTF_8)
+                if (!part.renameTo(target)) {
+                    target.writeText(data, Charsets.UTF_8)
+                    part.delete()
+                }
+                target
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun startBuiltinHelper(mode: String, en: Boolean): JSONObject {
         val workDir = File(filesDir, "builtin_aether").apply { if (!exists()) mkdirs() }
         val nativeDir = File(applicationInfo.nativeLibraryDir)
+        val serversTxt = ensurePsiphonServers(workDir)
         val socksPort = pickFreePort(10860)
         val auxPort = pickFreePort(socksPort + 1)
         val bindMain = "127.0.0.1:$socksPort"
@@ -186,6 +220,7 @@ class HidiRayVpnService : VpnService() {
                 environment()["HOME"] = workDir.absolutePath
                 environment()["TMPDIR"] = cacheDir.absolutePath
                 environment()["XDG_CONFIG_HOME"] = workDir.absolutePath
+                environment()["SSL_CERT_DIR"] = "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts"
             }
         }
 
@@ -218,38 +253,38 @@ class HidiRayVpnService : VpnService() {
                     AetherStage(
                         base + listOf(
                             "--masque", "--h3", "--handshake-via", "DE", "--exit-loc", "DE",
-                            "--opener", "auto", "--startup-secs", "12",
+                            "--opener", "auto", "--startup-secs", "40",
                             "--masque-config", cfg,
                             "--psiphon-dir", File(workDir, "ps_m1_h3").absolutePath,
                             "--bind", bindMain
                         ),
                         "socks5 server listening on $bindMain",
-                        20_000L
+                        60_000L
                     ),
                     AetherStage(
                         base + listOf(
-                            "--masque", "--h2", "--startup-secs", "20",
+                            "--masque", "--h2", "--startup-secs", "45",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_m1_in").absolutePath,
+                            "--bind", bindAux,
+                            "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                            "--psiphon-bind", bindMain
+                        ),
+                        "psiphon is ready",
+                        75_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h2", "--startup-secs", "45",
                             "--masque-config", cfg,
                             "--psiphon-dir", File(workDir, "ps_m1_rev").absolutePath,
                             "--bind", bindMain,
-                            "--psiphon-reverse", "--psiphon-region", "DE",
+                            "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
                             "--psiphon-bind", bindAux,
                             "--exit-loc", "DE"
                         ),
                         "socks5 server listening on $bindMain",
-                        48_000L
-                    ),
-                    AetherStage(
-                        base + listOf(
-                            "--masque", "--h2", "--startup-secs", "20",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_m1_in").absolutePath,
-                            "--bind", bindAux,
-                            "--psiphon", "--psiphon-region", "DE",
-                            "--psiphon-bind", bindMain
-                        ),
-                        "psiphon is ready",
-                        50_000L
+                        75_000L
                     )
                 )
             }
@@ -258,32 +293,33 @@ class HidiRayVpnService : VpnService() {
                 listOf(
                     AetherStage(
                         base + listOf(
-                            "--masque", "--h2", "--startup-secs", "20",
+                            "--masque", "--h2", "--startup-secs", "45",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_m2_in").absolutePath,
+                            "--bind", bindAux,
+                            "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                            "--psiphon-bind", bindMain
+                        ),
+                        "psiphon is ready",
+                        75_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h2", "--startup-secs", "45",
                             "--masque-config", cfg,
                             "--psiphon-dir", File(workDir, "ps_m2_rev").absolutePath,
                             "--bind", bindMain,
-                            "--psiphon-reverse", "--psiphon-region", "DE",
+                            "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
                             "--psiphon-bind", bindAux,
                             "--exit-loc", "DE"
                         ),
                         "socks5 server listening on $bindMain",
-                        45_000L
-                    ),
-                    AetherStage(
-                        base + listOf(
-                            "--masque", "--h2", "--startup-secs", "20",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_m2_in").absolutePath,
-                            "--bind", bindAux,
-                            "--psiphon", "--psiphon-region", "DE",
-                            "--psiphon-bind", bindMain
-                        ),
-                        "psiphon is ready",
-                        50_000L
+                        75_000L
                     )
                 )
             }
             "psiphon" -> {
+                val cfg = File(workDir, "aether-psiphon.toml").absolutePath
                 val pBase = listOf(
                     bin.absolutePath,
                     "--native-lib-dir", nativeDir.absolutePath,
@@ -299,17 +335,16 @@ class HidiRayVpnService : VpnService() {
                             "--bind", bindMain
                         ),
                         "psiphon is ready",
-                        42_000L
+                        55_000L
                     ),
                     AetherStage(
                         pBase + listOf(
                             "--psiphon-mode", "cdn",
-                            "--psiphon-region", "DE",
                             "--psiphon-dir", File(workDir, "ps_only_cdn").absolutePath,
                             "--bind", bindMain
                         ),
                         "psiphon is ready",
-                        45_000L
+                        55_000L
                     ),
                     AetherStage(
                         pBase + listOf(
@@ -318,42 +353,64 @@ class HidiRayVpnService : VpnService() {
                             "--bind", bindMain
                         ),
                         "psiphon is ready",
-                        42_000L
+                        55_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h2", "--startup-secs", "45",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_only_h2").absolutePath,
+                            "--bind", bindAux,
+                            "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                            "--psiphon-bind", bindMain
+                        ),
+                        "psiphon is ready",
+                        75_000L
                     )
                 )
             }
             else -> {
                 val cfg = File(workDir, "aether-gool.toml").absolutePath
+                val wgCfg = File(workDir, "aether-gool-classic.toml").absolutePath
                 listOf(
                     AetherStage(
                         base + listOf(
-                            "--gool", "--h3", "--opener", "auto", "--startup-secs", "9",
+                            "--gool", "--h3", "--opener", "auto", "--startup-secs", "35",
                             "--masque-config", cfg,
                             "--bind", bindMain
                         ),
                         "socks5 server listening on $bindMain",
-                        12_000L
+                        45_000L
                     ),
                     AetherStage(
                         base + listOf(
-                            "--gool", "--h2", "--startup-secs", "22",
+                            "--gool", "--h2", "--startup-secs", "45",
                             "--masque-config", cfg,
                             "--bind", bindMain
                         ),
                         "socks5 server listening on $bindMain",
-                        40_000L
+                        75_000L
                     ),
                     AetherStage(
                         base + listOf(
-                            "--masque", "--h2", "--startup-secs", "22",
+                            "--gool-classic", "--noize", "gfw", "--startup-secs", "35",
+                            "--wg-config", wgCfg,
+                            "--bind", bindMain
+                        ),
+                        "socks5 server listening on $bindMain",
+                        45_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h2", "--startup-secs", "45",
                             "--masque-config", cfg,
                             "--psiphon-dir", File(workDir, "ps_gool_in").absolutePath,
                             "--bind", bindAux,
-                            "--psiphon", "--psiphon-region", "DE",
+                            "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
                             "--psiphon-bind", bindMain
                         ),
                         "psiphon is ready",
-                        48_000L
+                        75_000L
                     )
                 )
             }
@@ -363,8 +420,20 @@ class HidiRayVpnService : VpnService() {
         var connectedDrain: Job? = null
 
         for (st in stages) {
-            val proc = buildProc(st.args).start()
-            val readyFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+            if (cancelFlag.get()) {
+                throw IllegalStateException(if (en) "Connection cancelled" else "اتصال لغو شد")
+            }
+            val usesPsiphon = st.args.any {
+                it == "--psiphon" || it == "--psiphon-reverse" || it == "--psiphon-only" || it == "--handshake-via"
+            }
+            val fullArgs = if (usesPsiphon && serversTxt != null && serversTxt.exists()) {
+                st.args + listOf("--psiphon-server-entries", serversTxt.absolutePath)
+            } else {
+                st.args
+            }
+            val proc = buildProc(fullArgs).start()
+            connectingProc = proc
+            val readyFlag = AtomicBoolean(false)
             val needle = st.readySubstr.lowercase()
             val drainJob = scope.launch {
                 try {
@@ -381,6 +450,7 @@ class HidiRayVpnService : VpnService() {
             val deadline = System.currentTimeMillis() + st.timeoutMs
             var ok = false
             while (System.currentTimeMillis() < deadline) {
+                if (cancelFlag.get()) break
                 if (!isProcessRunning(proc)) break
                 if (readyFlag.get()) {
                     try {
@@ -392,13 +462,18 @@ class HidiRayVpnService : VpnService() {
                 Thread.sleep(180)
             }
 
-            if (ok) {
+            if (ok && !cancelFlag.get()) {
                 connectedProc = proc
                 connectedDrain = drainJob
+                connectingProc = null
                 break
             } else {
+                connectingProc = null
                 drainJob.cancel()
                 destroyProcessTree(proc)
+                if (cancelFlag.get()) {
+                    throw IllegalStateException(if (en) "Connection cancelled" else "اتصال لغو شد")
+                }
                 Thread.sleep(200)
             }
         }
@@ -425,7 +500,8 @@ class HidiRayVpnService : VpnService() {
     }
 
     private fun startTunnel(configId: String) {
-        stopTunnel(emit = false)
+        stopTunnel(emit = false, cancelJob = false)
+        cancelFlag.set(false)
         val storage = Storage(this)
         val settings = storage.getSettings()
         val en = settings.optString("language") == "en"
@@ -524,9 +600,15 @@ class HidiRayVpnService : VpnService() {
             notifyState()
             startStatsLoop(ctrl)
         } catch (e: Exception) {
-            stopTunnel(emit = false)
-            status = "error"
-            lastError = e.message ?: if (en) "Connection failed" else "خطا در برقراری اتصال"
+            val wasCancelled = cancelFlag.get()
+            stopTunnel(emit = false, cancelJob = false)
+            if (wasCancelled) {
+                status = "disconnected"
+                lastError = ""
+            } else {
+                status = "error"
+                lastError = e.message ?: if (en) "Connection failed" else "خطا در برقراری اتصال"
+            }
             notifyState()
             stopSelf()
         }
@@ -561,7 +643,12 @@ class HidiRayVpnService : VpnService() {
         }
     }
 
-    private fun stopTunnel(emit: Boolean = true) {
+    private fun stopTunnel(emit: Boolean = true, cancelJob: Boolean = true) {
+        cancelFlag.set(true)
+        if (cancelJob) {
+            tunnelJob?.cancel()
+            tunnelJob = null
+        }
         statsJob?.cancel()
         statsJob = null
         helperDrainJob?.cancel()
@@ -569,6 +656,8 @@ class HidiRayVpnService : VpnService() {
         activeCore = null
         try { coreController?.stopLoop() } catch (_: Exception) {}
         coreController = null
+        destroyProcessTree(connectingProc)
+        connectingProc = null
         destroyProcessTree(helperProcess)
         helperProcess = null
         try { tunInterface?.close() } catch (_: Exception) {}

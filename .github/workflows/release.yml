@@ -27,14 +27,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Download & validate Iran geoip.dat, geosite.dat & Aether v2.5.0
+      - name: Download & validate Iran geoip.dat, geosite.dat, Aether v2.5.0 & offline Psiphon servers
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path "data\assets", "data\cores", "data\cores\pt" | Out-Null
+          New-Item -ItemType Directory -Force -Path "data\assets", "data\assets\psiphon", "data\cores", "data\cores\pt" | Out-Null
           Invoke-WebRequest -Uri "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geoip.dat" -OutFile "data\assets\geoip.dat"
           Invoke-WebRequest -Uri "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat" -OutFile "data\assets\geosite.dat"
+          Invoke-WebRequest -Uri "https://s3.amazonaws.com/psiphon/web/mjr4-p23r-puwl/server_list_compressed" -OutFile "data\assets\psiphon\servers.dat"
+          Copy-Item "data\assets\psiphon\servers.dat" "data\cores\pt\servers.dat" -Force
           python -c "from pathlib import Path; from backend.config_builder import scan_geodat_codes; gi = scan_geodat_codes(Path('data/assets/geoip.dat')); gs = scan_geodat_codes(Path('data/assets/geosite.dat')); assert 'IR' in gi and 'IR' in gs, f'Missing IR code: {len(gi)}, {len(gs)}'; print('Geo assets verified OK:', len(gi), len(gs))"
-          python -c "from backend.builtin_tunnel import ensure_helper_binary, get_aether_paths; a = ensure_helper_binary('aether', lambda l,m: print(m)); a_p, ps_p = get_aether_paths(); assert a_p and ps_p, f'Missing Aether/Psiphon: {a_p}, {ps_p}'; print('Built-in Aether engine OK:', a_p, ps_p)"
+          python -c "from backend.builtin_tunnel import ensure_helper_binary, ensure_psiphon_servers, get_aether_paths; a = ensure_helper_binary('aether', lambda l,m: print(m)); a_p, ps_p = get_aether_paths(); srv = ensure_psiphon_servers(); assert a_p and ps_p and srv and srv.stat().st_size > 50000, f'Missing Aether/Psiphon/servers: {a_p}, {ps_p}, {srv}'; lines = [x for x in srv.read_text(encoding='utf-8').splitlines() if x.strip()]; assert len(lines) >= 50, f'Too few Psiphon servers: {len(lines)}'; print('Built-in Aether + offline Psiphon servers OK:', a_p, ps_p, len(lines))"
 
       - name: Build Windows executables
         shell: pwsh
@@ -103,6 +105,13 @@ jobs:
 
           chmod +x android/app/src/main/jniLibs/arm64-v8a/*.so android/app/src/main/jniLibs/armeabi-v7a/*.so
           ls -lh android/app/src/main/jniLibs/arm64-v8a/ android/app/src/main/jniLibs/armeabi-v7a/
+
+      - name: Download & verify offline Psiphon server list for Android
+        run: |
+          mkdir -p android/app/src/main/assets/psiphon
+          curl -fSL "https://s3.amazonaws.com/psiphon/web/mjr4-p23r-puwl/server_list_compressed" -o android/app/src/main/assets/psiphon/servers.dat
+          python3 -c "import json, zlib, pathlib; raw = pathlib.Path('android/app/src/main/assets/psiphon/servers.dat').read_bytes(); data = json.loads(zlib.decompress(raw))['data']; lines = [x for x in data.splitlines() if x.strip()]; assert len(lines) >= 50, f'Too few servers: {len(lines)}'; print('Android offline Psiphon servers verified OK:', len(lines), 'entries')"
+          ls -lh android/app/src/main/assets/psiphon/servers.dat
 
       - name: Verify permanent Android release keystore (v1 + v2 + v3 signing)
         env:
@@ -178,10 +187,11 @@ jobs:
             - **`HidiRay-Android-Universal.apk`** — نسخه همگانی؛ مناسب برای کسانی که نمی‌دانند گوشیشان جدید است یا قدیمی *(روی همه گوشی‌ها نصب می‌شود)*
 
             ### ✨ امکانات این نسخه
-            - **موتور رایگان Psiphon 🇩🇪 (`DE`)** اضافه شد در کنار **MASQUE 1**، **MASQUE 2** و **Gool** روی ویندوز و اندروید
+            - **لیست آفلاین داخلی سرورهای Psiphon** (بیش از ۴۰۰ سرور از جمله ۵۶ سرور آلمان `DE`) جهت اتصال پایدار و بدون وابستگی به سرورهای مسدود روی اینترنت ایران (ایرانسل، همراه اول و مخابرات)
+            - **بهینه‌سازی کامل موتورهای رایگان MASQUE 1 (`DE`)، MASQUE 2 (`DE`)، Gool و Psiphon (`DE`)** با مسیرهای چندمرحله‌ای ضد فیلتر (HTTP/3 QUIC + فرگمنت HTTP/2 + CDN Fronting + Gool Classic GFW)
             - **تست پینگ و سلامت اتصال داخلی** برای بررسی لحظه‌ای سلامت تونل فعال، آی‌پی و کشور خروجی و پینگ سرورهای رایگان
-            - **آپدیت مستقیم داخل برنامه** در ویندوز و اندروید با نوار پیشرفت زنده و نصب خودکار *(دیگر نیازی به باز کردن گیت‌هاب در مرورگر نیست)*
-            - هسته ضد فیلتر **Aether v2.5.0 (Rust)** با فرگمنت TLS، بازکننده STUN + QUIC v2 و امضای دیجیتال دائمی اندروید *(v1 + v2 + v3)*
+            - **آپدیت مستقیم داخل برنامه** در ویندوز و اندروید با نوار پیشرفت زنده و نصب خودکار
+            - هسته ضد فیلتر **Aether v2.5.0 (Rust)** با گواهی TLS سازگار با اندروید ۱۰ تا ۱۵ و امضای دیجیتال دائمی *(v1 + v2 + v3)*
           files: |
             release-files/HidiRay-Setup.exe
             release-files/HidiRay.exe

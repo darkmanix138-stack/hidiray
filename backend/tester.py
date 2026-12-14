@@ -687,6 +687,27 @@ def check_external_ip(http_port: int | None = None, timeout: float = 8.0) -> dic
                     }
         except Exception:
             continue
+    # Ultra-fast Cloudflare trace fallback (never rate-limited!)
+    try:
+        req = urllib.request.Request("https://www.cloudflare.com/cdn-cgi/trace", headers={"User-Agent": "HidiRay/2.3"})
+        with opener.open(req, timeout=timeout) as resp:
+            kv = dict(
+                line.split("=", 1)
+                for line in resp.read().decode("utf-8", errors="replace").splitlines()
+                if "=" in line
+            )
+            if kv.get("ip"):
+                return {
+                    "ok": True,
+                    "ip": kv.get("ip", ""),
+                    "country": kv.get("loc", ""),
+                    "country_code": str(kv.get("loc", "")).upper(),
+                    "city": kv.get("colo", ""),
+                    "isp": "Cloudflare",
+                    "via_proxy": bool(http_port),
+                }
+    except Exception:
+        pass
     return {"ok": False, "ip": "", "country": "", "country_code": "", "city": "", "isp": "", "via_proxy": bool(http_port)}
 
 

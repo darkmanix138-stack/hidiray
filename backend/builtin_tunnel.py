@@ -1,6 +1,7 @@
-"""Built-in free, zero-config Aether (Cloudflare MASQUE Germany DE + Gool WireGuard-over-MASQUE) manager."""
+"""Built-in free, zero-config Aether (Cloudflare MASQUE Germany DE, Gool WireGuard-over-MASQUE & Psiphon DE) manager."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import socket
@@ -9,15 +10,17 @@ import threading
 import time
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any, Callable
 
-from backend.paths import CORES_DIR, RUNTIME_DIR, ensure_dirs
+from backend.paths import ASSETS_DIR, CORES_DIR, RESOURCE_DIR, RUNTIME_DIR, ensure_dirs
 
-USER_AGENT = "HidiRay/2.2 (+https://github.com/darkmanix138-stack/hidiray)"
+USER_AGENT = "HidiRay/2.3 (+https://github.com/darkmanix138-stack/hidiray)"
 
 # Official pinned Rust Aether v2.5.0 Windows x64 archive (includes aether.exe + pt/psiphon-tunnel-core.exe)
 AETHER_WIN_URL = "https://github.com/CluvexStudio/Aether/releases/download/v2.5.0/aether-windows-x86_64.zip"
+PSIPHON_SERVERS_URL = "https://s3.amazonaws.com/psiphon/web/mjr4-p23r-puwl/server_list_compressed"
 
 BUILTIN_PROFILES: dict[str, dict[str, str]] = {
     "masque1": {
@@ -68,6 +71,57 @@ def get_aether_paths() -> tuple[Path | None, Path | None]:
     return a_ok, p_ok
 
 
+def ensure_psiphon_servers(log_fn: Callable[[str, str], None] | None = None) -> Path | None:
+    """Return path to unpacked offline psiphon-servers.txt (400+ signed Psiphon servers incl. DE).
+
+    Avoids any dependency on s3.amazonaws.com (which is blocked on Iranian ISPs) by unpacking the
+    bundled servers.dat embedded in HidiRay-Setup.exe / portable HidiRay.exe first.
+    """
+    ensure_dirs()
+    pt_dir = CORES_DIR / "pt"
+    pt_dir.mkdir(parents=True, exist_ok=True)
+    target = pt_dir / "psiphon-servers.txt"
+    if target.is_file() and target.stat().st_size > 50_000:
+        return target
+
+    # 1. Unpack offline bundled servers.dat (no internet needed!)
+    packed_candidates = [
+        pt_dir / "servers.dat",
+        ASSETS_DIR / "psiphon" / "servers.dat",
+        RESOURCE_DIR / "psiphon" / "servers.dat",
+        RESOURCE_DIR / "data" / "assets" / "psiphon" / "servers.dat",
+    ]
+    for cand in packed_candidates:
+        if cand.is_file() and cand.stat().st_size > 20_000:
+            try:
+                pkg = json.loads(zlib.decompress(cand.read_bytes()))
+                data = str(pkg.get("data") or "")
+                if len(data) > 50_000:
+                    tmp = target.with_suffix(".txt.part")
+                    tmp.write_text(data, encoding="utf-8")
+                    tmp.replace(target)
+                    return target
+            except Exception:
+                continue
+
+    # 2. Best-effort online download fallback (only if bundled file wasn't present)
+    try:
+        req = urllib.request.Request(PSIPHON_SERVERS_URL, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read()
+        pkg = json.loads(zlib.decompress(raw))
+        data = str(pkg.get("data") or "")
+        if len(data) > 50_000:
+            (pt_dir / "servers.dat").write_bytes(raw)
+            tmp = target.with_suffix(".txt.part")
+            tmp.write_text(data, encoding="utf-8")
+            tmp.replace(target)
+            return target
+    except Exception:
+        pass
+    return None
+
+
 def get_helper_exe_path(engine: str = "aether") -> Path | None:
     """Locate built-in helper binary in CORES_DIR."""
     a_ok, _ = get_aether_paths()
@@ -75,8 +129,9 @@ def get_helper_exe_path(engine: str = "aether") -> Path | None:
 
 
 def ensure_helper_binary(engine: str = "aether", log_fn: Callable[[str, str], None] | None = None) -> Path:
-    """Return path to aether.exe (and ensure pt/psiphon-tunnel-core.exe is installed), auto-downloading if missing."""
+    """Return path to aether.exe (and ensure pt/psiphon-tunnel-core.exe + offline servers.txt are installed)."""
     ensure_dirs()
+    ensure_psiphon_servers(log_fn=log_fn)
     a_ok, p_ok = get_aether_paths()
     if a_ok and p_ok:
         return a_ok
@@ -176,6 +231,7 @@ def _tcp_port_open(port: int) -> bool:
 def _run_aether_stage(
     aether_exe: Path,
     psiphon_exe: Path | None,
+    servers_txt: Path | None,
     work_dir: Path,
     args: list[str],
     ready_substr: str,
@@ -184,14 +240,19 @@ def _run_aether_stage(
     stage_label: str,
     assign_job_fn: Callable[[subprocess.Popen], bool] | None,
     log: Callable[[str, str], None],
+    cancel_event: threading.Event | None = None,
 ) -> tuple[subprocess.Popen | None, str]:
     """Launch an Aether stage, wait for genuine data-plane + listener readiness, and keep draining stdout."""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     cmd = [str(aether_exe)] + list(args)
-    if psiphon_exe and psiphon_exe.is_file() and any(
+    uses_psiphon = any(
         f in args for f in ("--psiphon", "--psiphon-reverse", "--psiphon-only", "--handshake-via")
-    ):
-        cmd.extend(["--psiphon-bin", str(psiphon_exe)])
+    )
+    if uses_psiphon:
+        if psiphon_exe and psiphon_exe.is_file():
+            cmd.extend(["--psiphon-bin", str(psiphon_exe)])
+        if servers_txt and servers_txt.is_file():
+            cmd.extend(["--psiphon-server-entries", str(servers_txt)])
 
     log("INFO", f"Starting {stage_label}...")
     proc = subprocess.Popen(
@@ -220,8 +281,8 @@ def _run_aether_stage(
                 if not line:
                     continue
                 recent_lines.append(line)
-                if len(recent_lines) > 30:
-                    del recent_lines[:10]
+                if len(recent_lines) > 35:
+                    del recent_lines[:15]
                 low = line.lower()
                 if needle in low:
                     ready_evt.set()
@@ -241,6 +302,9 @@ def _run_aether_stage(
 
     deadline = time.time() + timeout_sec
     while time.time() < deadline:
+        if cancel_event is not None and cancel_event.is_set():
+            terminate_proc_tree(proc)
+            return None, "Cancelled by user"
         if proc.poll() is not None:
             tail = " | ".join(recent_lines[-3:]) if recent_lines else f"Exited ({proc.returncode})"
             return None, tail
@@ -248,7 +312,7 @@ def _run_aether_stage(
             live_forward[0] = True
             log("INFO", f"{stage_label} connected and verified.")
             return proc, ""
-        time.sleep(0.15)
+        time.sleep(0.18)
 
     tail = " | ".join(recent_lines[-2:]) if recent_lines else f"{stage_label} timed out"
     terminate_proc_tree(proc)
@@ -260,8 +324,9 @@ def start_builtin_helper(
     socks_port: int,
     assign_job_fn: Callable[[subprocess.Popen], bool] | None = None,
     log_fn: Callable[[str, str], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[subprocess.Popen, dict[str, Any]]:
-    """Start Iran-ISP-proof Aether MASQUE 1 (DE), MASQUE 2 (DE), or Gool (WireGuard-in-MASQUE) on 127.0.0.1:<socks_port>."""
+    """Start Iran-ISP-proof Aether MASQUE 1 (DE), MASQUE 2 (DE), Gool, or Psiphon (DE) on 127.0.0.1:<socks_port>."""
     prof = get_builtin_profile(mode)
     if not prof:
         raise ValueError(f"Unknown built-in mode: {mode}")
@@ -270,6 +335,7 @@ def start_builtin_helper(
     log = log_fn or (lambda lvl, msg: None)
     aether_exe = ensure_helper_binary("aether", log_fn=log)
     _, psiphon_exe = get_aether_paths()
+    servers_txt = ensure_psiphon_servers(log_fn=log)
 
     work_dir = RUNTIME_DIR / "builtin" / "aether"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -282,91 +348,96 @@ def start_builtin_helper(
 
     if prof["id"] == "masque1":
         cfg_path = str(work_dir / "aether-masque1.toml")
-        # 1. Full-speed Germany DE via QUIC handshake migration + STUN/QUIC-v2 opener for Iran ISPs
-        # 2. Fallback if UDP/QUIC blocked: Anti-DPI Fragmented HTTP/2 + Psiphon-Reverse DE (WARP DE!)
-        # 3. Fallback if direct Psiphon blocked: Fragmented MASQUE H2 carrying Psiphon DE inside
+        # 1. Full-speed Germany DE via QUIC handshake migration + STUN/QUIC-v2 opener (Irancell/MCI/TCI UDP bypass)
+        # 2. Fragmented MASQUE H2 carrying Psiphon DE inside (hides Psiphon from Iran ISP DPI completely!)
+        # 3. Psiphon DE -> Fragmented MASQUE H2 (Cloudflare WARP DE)
         stages = [
             (
                 "MASQUE 1 (DE • HTTP/3 QUIC)",
                 [
                     "--masque", "--h3", "--handshake-via", "DE", "--exit-loc", "DE",
                     "--opener", "auto", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "12",
+                    "--startup-secs", "40",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m1_h3"),
                     "--bind", bind_main,
                 ],
                 f"socks5 server listening on {bind_main}",
-                20.0,
+                60.0,
+            ),
+            (
+                "MASQUE 1 (DE • HTTP/2 Anti-DPI)",
+                [
+                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
+                    "--startup-secs", "45",
+                    "--masque-config", cfg_path,
+                    "--psiphon-dir", str(work_dir / "ps_m1_in"),
+                    "--bind", bind_aux,
+                    "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                    "--psiphon-bind", bind_main,
+                ],
+                "psiphon is ready",
+                75.0,
             ),
             (
                 "MASQUE 1 (DE • HTTP/2 WARP)",
                 [
                     "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "20",
+                    "--startup-secs", "45",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m1_rev"),
                     "--bind", bind_main,
-                    "--psiphon-reverse", "--psiphon-region", "DE",
+                    "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
                     "--psiphon-bind", bind_aux,
                     "--exit-loc", "DE",
                 ],
                 f"socks5 server listening on {bind_main}",
-                48.0,
-            ),
-            (
-                "MASQUE 1 (DE • Anti-DPI Tunnel)",
-                [
-                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "20",
-                    "--masque-config", cfg_path,
-                    "--psiphon-dir", str(work_dir / "ps_m1_in"),
-                    "--bind", bind_aux,
-                    "--psiphon", "--psiphon-region", "DE",
-                    "--psiphon-bind", bind_main,
-                ],
-                "psiphon is ready",
-                50.0,
+                75.0,
             ),
         ]
     elif prof["id"] == "masque2":
         cfg_path = str(work_dir / "aether-masque2.toml")
         # Straight to Anti-DPI Fragmented HTTP/2 TCP -> Always Germany DE (zero UDP wait!)
-        # 1. Psiphon CDN-Fronted DE -> Fragmented MASQUE H2 (Cloudflare WARP DE, warp=on, ~20s!)
-        # 2. Fallback if direct Psiphon blocked: Fragmented MASQUE H2 -> Psiphon DE (ISP only sees Cloudflare HTTPS!)
+        # 1. Fragmented MASQUE H2 -> Psiphon DE inside (ISP only sees fragmented Cloudflare HTTPS!)
+        # 2. Psiphon DE -> Fragmented MASQUE H2 (Cloudflare WARP DE)
         stages = [
-            (
-                "MASQUE 2 (DE • HTTP/2 WARP)",
-                [
-                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "20",
-                    "--masque-config", cfg_path,
-                    "--psiphon-dir", str(work_dir / "ps_m2_rev"),
-                    "--bind", bind_main,
-                    "--psiphon-reverse", "--psiphon-region", "DE",
-                    "--psiphon-bind", bind_aux,
-                    "--exit-loc", "DE",
-                ],
-                f"socks5 server listening on {bind_main}",
-                45.0,
-            ),
             (
                 "MASQUE 2 (DE • HTTP/2 Anti-DPI)",
                 [
                     "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "20",
+                    "--startup-secs", "45",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m2_in"),
                     "--bind", bind_aux,
-                    "--psiphon", "--psiphon-region", "DE",
+                    "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
                     "--psiphon-bind", bind_main,
                 ],
                 "psiphon is ready",
-                50.0,
+                75.0,
+            ),
+            (
+                "MASQUE 2 (DE • HTTP/2 WARP)",
+                [
+                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
+                    "--startup-secs", "45",
+                    "--masque-config", cfg_path,
+                    "--psiphon-dir", str(work_dir / "ps_m2_rev"),
+                    "--bind", bind_main,
+                    "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                    "--psiphon-bind", bind_aux,
+                    "--exit-loc", "DE",
+                ],
+                f"socks5 server listening on {bind_main}",
+                75.0,
             ),
         ]
     elif prof["id"] == "psiphon":
-        # Standalone Psiphon via Aether (Germany DE first, then CDN-Fronted DE, then fastest region)
+        cfg_path = str(work_dir / "aether-psiphon.toml")
+        # Standalone Psiphon with pre-loaded offline servers.txt (422 servers, 56 DE)
+        # 1. Auto DE (all 56 DE servers incl. FRONTED-MEEK!)
+        # 2. Pure CDN Fronting (ES/SE/JP CDN-fronted Meek over Fastly/CloudFront/Cloudflare/GitHub for ultra-strict ISPs!)
+        # 3. Auto fastest region
+        # 4. Ultra-censored ISP backup: Fragmented MASQUE H2 carrying Psiphon DE inside
         stages = [
             (
                 "Psiphon (DE • Auto)",
@@ -376,17 +447,17 @@ def start_builtin_helper(
                     "--bind", bind_main,
                 ],
                 "psiphon is ready",
-                42.0,
+                55.0,
             ),
             (
-                "Psiphon (DE • CDN Fronting)",
+                "Psiphon (CDN Fronting)",
                 [
-                    "--psiphon-only", "--psiphon-mode", "cdn", "--psiphon-region", "DE",
+                    "--psiphon-only", "--psiphon-mode", "cdn",
                     "--psiphon-dir", str(work_dir / "ps_only_cdn"),
                     "--bind", bind_main,
                 ],
                 "psiphon is ready",
-                45.0,
+                55.0,
             ),
             (
                 "Psiphon (Fastest Region)",
@@ -396,59 +467,91 @@ def start_builtin_helper(
                     "--bind", bind_main,
                 ],
                 "psiphon is ready",
-                42.0,
+                55.0,
+            ),
+            (
+                "Psiphon (DE • HTTP/2 Anti-DPI)",
+                [
+                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
+                    "--startup-secs", "45",
+                    "--masque-config", cfg_path,
+                    "--psiphon-dir", str(work_dir / "ps_only_h2"),
+                    "--bind", bind_aux,
+                    "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                    "--psiphon-bind", bind_main,
+                ],
+                "psiphon is ready",
+                75.0,
             ),
         ]
     else:  # gool
         cfg_path = str(work_dir / "aether-gool.toml")
+        wg_cfg_path = str(work_dir / "aether-gool-classic.toml")
         # 1. Real WireGuard-over-MASQUE HTTP/3 + STUN/QUIC-v2 opener + Foreign NAT64
-        # 2. Real WireGuard-over-MASQUE HTTP/2 + Fragment + Foreign NAT64 (3s cached reconnect!)
-        # 3. Safety fallback: Fragmented MASQUE H2 -> Psiphon DE
+        # 2. Real WireGuard-over-MASQUE HTTP/2 + Fragment + Foreign NAT64
+        # 3. Classic WARP-in-WARP with GFW obfuscation + API fragment
+        # 4. Safety fallback: Fragmented MASQUE H2 -> Psiphon DE
         stages = [
             (
                 "Gool (WARP-in-MASQUE HTTP/3)",
                 [
                     "--gool", "--h3", "--opener", "auto", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "9",
+                    "--startup-secs", "35",
                     "--masque-config", cfg_path,
                     "--bind", bind_main,
                 ],
                 f"socks5 server listening on {bind_main}",
-                12.0,
+                45.0,
             ),
             (
                 "Gool (WARP-in-MASQUE HTTP/2)",
                 [
                     "--gool", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "22",
+                    "--startup-secs", "45",
                     "--masque-config", cfg_path,
                     "--bind", bind_main,
                 ],
                 f"socks5 server listening on {bind_main}",
-                40.0,
+                75.0,
+            ),
+            (
+                "Gool Classic (WARP-in-WARP GFW)",
+                [
+                    "--gool-classic", "--noize", "gfw", "--fragment", "--turbo", "--quick-reconnect", "-4",
+                    "--startup-secs", "35",
+                    "--wg-config", wg_cfg_path,
+                    "--bind", bind_main,
+                ],
+                f"socks5 server listening on {bind_main}",
+                45.0,
             ),
             (
                 "Gool (DE Anti-DPI Backup)",
                 [
                     "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "22",
+                    "--startup-secs", "45",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_gool_in"),
                     "--bind", bind_aux,
-                    "--psiphon", "--psiphon-region", "DE",
+                    "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
                     "--psiphon-bind", bind_main,
                 ],
                 "psiphon is ready",
-                48.0,
+                75.0,
             ),
         ]
 
     for stage_label, args, ready_sub, tout in stages:
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("Connection cancelled")
         proc, last_err = _run_aether_stage(
-            aether_exe, psiphon_exe, work_dir, args, ready_sub, socks_port, tout, stage_label, assign_job_fn, log
+            aether_exe, psiphon_exe, servers_txt, work_dir, args, ready_sub, socks_port, tout,
+            stage_label, assign_job_fn, log, cancel_event=cancel_event,
         )
         if proc is not None:
             break
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("Connection cancelled")
         log("WARNING", f"{stage_label} unavailable on this network; switching automatically to next route...")
 
     if proc is None:

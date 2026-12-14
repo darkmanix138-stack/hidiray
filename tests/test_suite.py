@@ -614,16 +614,23 @@ class TestDatabaseAndServer(unittest.TestCase):
                     with urllib.request.urlopen(r, timeout=10) as resp:
                         return resp.status, json.loads(resp.read().decode())
 
-                # Bootstrap exposes version 2.3.0, groups, update, update_download, builtin_profiles (incl. psiphon)
+                # Bootstrap exposes version 2.3.1, groups, update, update_download, builtin_profiles (incl. psiphon)
                 st, boot = req("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                self.assertEqual(boot["version"], "2.3.0")
+                self.assertEqual(boot["version"], "2.3.1")
                 self.assertIn("groups", boot)
                 self.assertIn("update", boot)
                 self.assertIn("update_download", boot)
                 self.assertIn("builtin_profiles", boot)
                 b_ids = [p["id"] for p in boot["builtin_profiles"]]
                 self.assertEqual(b_ids, ["masque1", "masque2", "gool", "psiphon"])
+
+                # Verify offline Psiphon server list unpacker works with bundled servers.dat
+                from backend.builtin_tunnel import ensure_psiphon_servers
+                srv_path = ensure_psiphon_servers()
+                self.assertIsNotNone(srv_path)
+                self.assertTrue(srv_path.is_file())
+                self.assertGreater(srv_path.stat().st_size, 50_000)
 
                 # Verify /api/update/status endpoint works cleanly
                 st_u, upd_st = req("GET", "/api/update/status")

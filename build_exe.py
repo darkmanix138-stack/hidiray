@@ -55,7 +55,7 @@ def install_cores_to_appdata() -> Path:
     app_pt.mkdir(parents=True, exist_ok=True)
     for src_dir, dst_dir, names in [
         (ROOT / "data" / "cores", app_cores, ("xray.exe", "sing-box.exe", "aether.exe", "geoip.dat", "geosite.dat")),
-        (ROOT / "data" / "cores" / "pt", app_pt, ("psiphon-tunnel-core.exe",)),
+        (ROOT / "data" / "cores" / "pt", app_pt, ("psiphon-tunnel-core.exe", "psiphon-servers.txt", "servers.dat")),
         (ROOT / "data" / "assets", app_assets, ("geoip.dat", "geosite.dat")),
     ]:
         for name in names:
@@ -105,6 +105,8 @@ def _pyinstaller_common_args() -> list[str]:
         str(ICON_PATH),
         "--add-data",
         f"{ROOT / 'frontend'};frontend",
+        "--add-data",
+        f"{ROOT / 'data' / 'assets' / 'psiphon'};psiphon",
         "--collect-all",
         "webview",
         "--collect-all",

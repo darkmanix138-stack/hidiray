@@ -404,8 +404,9 @@ class CoreManager:
             if self.active_proxy_mode == "tun" and not is_admin():
                 raise RuntimeError("TUN_NEEDS_ADMIN")
 
-            # Built-in free configless mode (MASQUE 1 / MASQUE 2 / Gool)
+            # Built-in free configless mode (MASQUE 1 / MASQUE 2 / Gool / Psiphon)
             if b_prof:
+                self._stop_event.clear()
                 cleanup_orphan_cores(CORES_DIR)
                 helper_port = _pick_free_port(10860)
                 helper_proc, synthetic_cfg = start_builtin_helper(
@@ -413,6 +414,7 @@ class CoreManager:
                     helper_port,
                     assign_job_fn=lambda p: _assign_process_to_job(self._job_handle, p),
                     log_fn=lambda lvl, msg: self.log(lvl, msg, source=b_prof["engine"]),
+                    cancel_event=self._stop_event,
                 )
                 with self._lock:
                     self._helper_proc = helper_proc

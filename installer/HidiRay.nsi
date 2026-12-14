@@ -2,7 +2,7 @@
 !include "MUI2.nsh"
 
 !define APP_NAME "HidiRay"
-!define APP_VERSION "2.3.0"
+!define APP_VERSION "2.3.1"
 !define APP_PUBLISHER "DarkManix"
 !define APP_EXE "HidiRay.exe"
 !define APP_REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -61,6 +61,8 @@ Section "HidiRay App + Iran Geo Rules (Required)" SecMain
   File /nonfatal "..\data\cores\aether.exe"
   SetOutPath "$LOCALAPPDATA\HidiRay\data\cores\pt"
   File /nonfatal "..\data\cores\pt\psiphon-tunnel-core.exe"
+  File /nonfatal "..\data\cores\pt\psiphon-servers.txt"
+  File /nonfatal "..\data\cores\pt\servers.dat"
 
   SetOutPath "$INSTDIR"
 

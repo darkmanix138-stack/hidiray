@@ -36,4 +36,5 @@ android/app/libs/*.aar
 android/app/libs/*.jar
 android/app/release.keystore
 android/app/src/main/assets/geo/
+android/app/src/main/assets/psiphon/
 android/app/src/main/jniLibs/
