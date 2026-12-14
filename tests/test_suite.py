@@ -614,10 +614,10 @@ class TestDatabaseAndServer(unittest.TestCase):
                     with urllib.request.urlopen(r, timeout=10) as resp:
                         return resp.status, json.loads(resp.read().decode())
 
-                # Bootstrap exposes version 2.4.0, groups, update, update_download, builtin_profiles & 26 psiphon_regions
+                # Bootstrap exposes version 2.4.1, groups, update, update_download, builtin_profiles & 26 psiphon_regions
                 st, boot = req("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                self.assertEqual(boot["version"], "2.4.0")
+                self.assertEqual(boot["version"], "2.4.1")
                 self.assertIn("groups", boot)
                 self.assertIn("update", boot)
                 self.assertIn("update_download", boot)
@@ -627,12 +627,15 @@ class TestDatabaseAndServer(unittest.TestCase):
                 b_ids = [p["id"] for p in boot["builtin_profiles"]]
                 self.assertEqual(b_ids, ["masque1", "masque2", "gool", "psiphon"])
 
-                # Verify offline Psiphon server list unpacker works with bundled servers.dat
-                from backend.builtin_tunnel import ensure_psiphon_servers
+                # Verify offline Psiphon server list unpacker & privilege-isolated Aether workdir
+                from backend.builtin_tunnel import _get_safe_aether_workdir, ensure_psiphon_servers
                 srv_path = ensure_psiphon_servers()
                 self.assertIsNotNone(srv_path)
                 self.assertTrue(srv_path.is_file())
                 self.assertGreater(srv_path.stat().st_size, 50_000)
+                wd = _get_safe_aether_workdir()
+                self.assertIn(wd.name, ("user", "admin", "user_fresh", "admin_fresh"))
+                self.assertTrue(wd.is_dir())
 
                 # Verify /api/update/status endpoint works cleanly
                 st_u, upd_st = req("GET", "/api/update/status")

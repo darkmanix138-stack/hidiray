@@ -367,6 +367,31 @@ def _run_aether_stage(
     return None, tail
 
 
+def _get_safe_aether_workdir() -> Path:
+    """Return a guaranteed readable/writable Aether workdir isolated between Admin (TUN) and standard User runs.
+
+    On Windows, Aether's `write_private_file()` strips inherited ACLs on `*.toml` and `aether-psiphon.json`,
+    locking files created during an elevated Admin/TUN session to `BUILTIN\\Administrators` and causing
+    `os error 5 (Access is denied)` on subsequent non-elevated runs. Isolating `admin/` vs `user/` eliminates
+    cross-elevation ACL lockouts permanently.
+    """
+    from backend.sysproxy import is_admin
+
+    base = RUNTIME_DIR / "builtin" / "aether"
+    sub = "admin" if is_admin() else "user"
+    cand = base / sub
+    cand.mkdir(parents=True, exist_ok=True)
+    try:
+        for f in cand.glob("*.toml"):
+            with open(f, "r+b"):
+                pass
+        return cand
+    except PermissionError:
+        alt = base / f"{sub}_fresh"
+        alt.mkdir(parents=True, exist_ok=True)
+        return alt
+
+
 def start_builtin_helper(
     mode: str,
     socks_port: int,
@@ -386,8 +411,7 @@ def start_builtin_helper(
     _, psiphon_exe = get_aether_paths()
     servers_txt = ensure_psiphon_servers(log_fn=log)
 
-    work_dir = RUNTIME_DIR / "builtin" / "aether"
-    work_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = _get_safe_aether_workdir()
     overlay_json = ensure_psiphon_overlay(work_dir)
     aux_port = _pick_aux_port(socks_port)
     bind_main = f"127.0.0.1:{socks_port}"

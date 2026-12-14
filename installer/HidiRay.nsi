@@ -2,7 +2,7 @@
 !include "MUI2.nsh"
 
 !define APP_NAME "HidiRay"
-!define APP_VERSION "2.4.0"
+!define APP_VERSION "2.4.1"
 !define APP_PUBLISHER "DarkManix"
 !define APP_EXE "HidiRay.exe"
 !define APP_REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -63,6 +63,9 @@ Section "HidiRay App + Iran Geo Rules (Required)" SecMain
   File /nonfatal "..\data\cores\pt\psiphon-tunnel-core.exe"
   File /nonfatal "..\data\cores\pt\psiphon-servers.txt"
   File /nonfatal "..\data\cores\pt\servers.dat"
+
+  ; Repair any legacy admin-locked Aether TOML permissions from older TUN runs
+  nsExec::ExecToLog 'icacls "$LOCALAPPDATA\HidiRay\data\runtime\builtin\aether" /reset /T /C /Q'
 
   SetOutPath "$INSTDIR"
 

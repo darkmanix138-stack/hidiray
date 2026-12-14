@@ -27,10 +27,10 @@
 
   const S = {
     view: "home",
-    version: "2.4.0",
+    version: "2.4.1",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "2.4.0", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "2.4.1", download_url: "", release_url: "" },
     updateDl: { status: "idle", percent: 0, downloaded_bytes: 0, total_bytes: 0, speed_bps: 0, version: "", error: "" },
     healthBusy: false,
     healthInfo: null,

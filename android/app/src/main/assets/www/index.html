@@ -329,7 +329,7 @@ const PS_REGIONS = [
   ["AU","🇦🇺","استرالیا","Australia"],["BR","🇧🇷","برزیل","Brazil"]
 ];
 const B = window.AndroidBridge;
-let S = { view:"home", cfgTab:"manual", homeSearch:"", version:"2.4.0", author:"DarkManix", github:"https://github.com/darkmanix138-stack/hidiray", state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0,active_builtin_mode:"",active_psiphon_region:""}, settings:{theme:"midnight",language:"fa",bypass_iran:true,lite_mode:false,selected_builtin_mode:"",psiphon_region:""}, configs:[], subscriptions:[], groups:[], update:null, health:null, bPings:{} };
+let S = { view:"home", cfgTab:"manual", homeSearch:"", version:"2.4.1", author:"DarkManix", github:"https://github.com/darkmanix138-stack/hidiray", state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0,active_builtin_mode:"",active_psiphon_region:""}, settings:{theme:"midnight",language:"fa",bypass_iran:true,lite_mode:false,selected_builtin_mode:"",psiphon_region:""}, configs:[], subscriptions:[], groups:[], update:null, health:null, bPings:{} };
 function L() { return S.settings.language === "en" ? "en" : "fa"; }
 function T(k) { return (DICT[L()] && DICT[L()][k]) || k; }
 function esc(s) { return String(s||"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[m])); }
