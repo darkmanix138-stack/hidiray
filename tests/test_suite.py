@@ -614,14 +614,16 @@ class TestDatabaseAndServer(unittest.TestCase):
                     with urllib.request.urlopen(r, timeout=10) as resp:
                         return resp.status, json.loads(resp.read().decode())
 
-                # Bootstrap exposes version 2.3.1, groups, update, update_download, builtin_profiles (incl. psiphon)
+                # Bootstrap exposes version 2.4.0, groups, update, update_download, builtin_profiles & 26 psiphon_regions
                 st, boot = req("GET", "/api/bootstrap")
                 self.assertEqual(st, 200)
-                self.assertEqual(boot["version"], "2.3.1")
+                self.assertEqual(boot["version"], "2.4.0")
                 self.assertIn("groups", boot)
                 self.assertIn("update", boot)
                 self.assertIn("update_download", boot)
                 self.assertIn("builtin_profiles", boot)
+                self.assertIn("psiphon_regions", boot)
+                self.assertGreaterEqual(len(boot["psiphon_regions"]), 27)
                 b_ids = [p["id"] for p in boot["builtin_profiles"]]
                 self.assertEqual(b_ids, ["masque1", "masque2", "gool", "psiphon"])
 

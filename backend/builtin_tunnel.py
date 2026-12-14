@@ -16,11 +16,43 @@ from typing import Any, Callable
 
 from backend.paths import ASSETS_DIR, CORES_DIR, RESOURCE_DIR, RUNTIME_DIR, ensure_dirs
 
-USER_AGENT = "HidiRay/2.3 (+https://github.com/darkmanix138-stack/hidiray)"
+USER_AGENT = "HidiRay/2.4 (+https://github.com/darkmanix138-stack/hidiray)"
 
 # Official pinned Rust Aether v2.5.0 Windows x64 archive (includes aether.exe + pt/psiphon-tunnel-core.exe)
 AETHER_WIN_URL = "https://github.com/CluvexStudio/Aether/releases/download/v2.5.0/aether-windows-x86_64.zip"
 PSIPHON_SERVERS_URL = "https://s3.amazonaws.com/psiphon/web/mjr4-p23r-puwl/server_list_compressed"
+
+# All 26 real egress regions present in the signed Psiphon server list (+ "" Auto/Fastest)
+PSIPHON_REGIONS: list[dict[str, str]] = [
+    {"code": "", "flag": "⚡", "name_fa": "خودکار • سریع‌ترین", "name_en": "Auto • Fastest"},
+    {"code": "DE", "flag": "🇩🇪", "name_fa": "آلمان", "name_en": "Germany"},
+    {"code": "NL", "flag": "🇳🇱", "name_fa": "هلند", "name_en": "Netherlands"},
+    {"code": "US", "flag": "🇺🇸", "name_fa": "آمریکا", "name_en": "United States"},
+    {"code": "GB", "flag": "🇬🇧", "name_fa": "انگلیس", "name_en": "United Kingdom"},
+    {"code": "CA", "flag": "🇨🇦", "name_fa": "کانادا", "name_en": "Canada"},
+    {"code": "FR", "flag": "🇫🇷", "name_fa": "فرانسه", "name_en": "France"},
+    {"code": "SE", "flag": "🇸🇪", "name_fa": "سوئد", "name_en": "Sweden"},
+    {"code": "CH", "flag": "🇨🇭", "name_fa": "سوئیس", "name_en": "Switzerland"},
+    {"code": "ES", "flag": "🇪🇸", "name_fa": "اسپانیا", "name_en": "Spain"},
+    {"code": "SG", "flag": "🇸🇬", "name_fa": "سنگاپور", "name_en": "Singapore"},
+    {"code": "JP", "flag": "🇯🇵", "name_fa": "ژاپن", "name_en": "Japan"},
+    {"code": "PL", "flag": "🇵🇱", "name_fa": "لهستان", "name_en": "Poland"},
+    {"code": "IT", "flag": "🇮🇹", "name_fa": "ایتالیا", "name_en": "Italy"},
+    {"code": "AT", "flag": "🇦🇹", "name_fa": "اتریش", "name_en": "Austria"},
+    {"code": "FI", "flag": "🇫🇮", "name_fa": "فنلاند", "name_en": "Finland"},
+    {"code": "NO", "flag": "🇳🇴", "name_fa": "نروژ", "name_en": "Norway"},
+    {"code": "BE", "flag": "🇧🇪", "name_fa": "بلژیک", "name_en": "Belgium"},
+    {"code": "DK", "flag": "🇩🇰", "name_fa": "دانمارک", "name_en": "Denmark"},
+    {"code": "IE", "flag": "🇮🇪", "name_fa": "ایرلند", "name_en": "Ireland"},
+    {"code": "CZ", "flag": "🇨🇿", "name_fa": "چک", "name_en": "Czechia"},
+    {"code": "RO", "flag": "🇷🇴", "name_fa": "رومانی", "name_en": "Romania"},
+    {"code": "RS", "flag": "🇷🇸", "name_fa": "صربستان", "name_en": "Serbia"},
+    {"code": "LT", "flag": "🇱🇹", "name_fa": "لیتوانی", "name_en": "Lithuania"},
+    {"code": "IN", "flag": "🇮🇳", "name_fa": "هند", "name_en": "India"},
+    {"code": "AU", "flag": "🇦🇺", "name_fa": "استرالیا", "name_en": "Australia"},
+    {"code": "BR", "flag": "🇧🇷", "name_fa": "برزیل", "name_en": "Brazil"},
+]
+VALID_PSIPHON_CODES = {r["code"] for r in PSIPHON_REGIONS if r["code"]}
 
 BUILTIN_PROFILES: dict[str, dict[str, str]] = {
     "masque1": {
@@ -51,9 +83,9 @@ BUILTIN_PROFILES: dict[str, dict[str, str]] = {
         "id": "psiphon",
         "name": "Psiphon",
         "engine": "aether",
-        "transport": "DE • Psiphon Anti-DPI",
-        "desc_fa": "سایفون رایگان آلمان بدون کانفیگ",
-        "desc_en": "Free Germany Psiphon anti-DPI",
+        "transport": "26 Countries • Anti-DPI",
+        "desc_fa": "سایفون رایگان ۲۶ کشور بدون کانفیگ",
+        "desc_en": "Free 26-country Psiphon anti-DPI",
     },
 }
 
@@ -228,10 +260,24 @@ def _tcp_port_open(port: int) -> bool:
         return False
 
 
+def ensure_psiphon_overlay(work_dir: Path) -> Path | None:
+    """Write Oblivion-style Psiphon config overlay with alternate DNS resolvers to bypass Iran ISP DNS poisoning."""
+    try:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        overlay = work_dir / "psiphon-overlay.json"
+        payload = json.dumps({"DNSResolverAlternateServers": ["1.1.1.1", "1.0.0.1", "8.8.8.8"]})
+        if not overlay.is_file() or overlay.read_text(encoding="utf-8", errors="ignore").strip() != payload:
+            overlay.write_text(payload, encoding="utf-8")
+        return overlay
+    except Exception:
+        return None
+
+
 def _run_aether_stage(
     aether_exe: Path,
     psiphon_exe: Path | None,
     servers_txt: Path | None,
+    overlay_json: Path | None,
     work_dir: Path,
     args: list[str],
     ready_substr: str,
@@ -253,6 +299,8 @@ def _run_aether_stage(
             cmd.extend(["--psiphon-bin", str(psiphon_exe)])
         if servers_txt and servers_txt.is_file():
             cmd.extend(["--psiphon-server-entries", str(servers_txt)])
+        if overlay_json and overlay_json.is_file():
+            cmd.extend(["--psiphon-config", str(overlay_json)])
 
     log("INFO", f"Starting {stage_label}...")
     proc = subprocess.Popen(
@@ -325,8 +373,9 @@ def start_builtin_helper(
     assign_job_fn: Callable[[subprocess.Popen], bool] | None = None,
     log_fn: Callable[[str, str], None] | None = None,
     cancel_event: threading.Event | None = None,
+    psiphon_region: str = "",
 ) -> tuple[subprocess.Popen, dict[str, Any]]:
-    """Start Iran-ISP-proof Aether MASQUE 1 (DE), MASQUE 2 (DE), Gool, or Psiphon (DE) on 127.0.0.1:<socks_port>."""
+    """Start Iran-ISP-proof Aether MASQUE 1 (DE), MASQUE 2 (DE), Gool, or Psiphon (26 regions) on 127.0.0.1:<socks_port>."""
     prof = get_builtin_profile(mode)
     if not prof:
         raise ValueError(f"Unknown built-in mode: {mode}")
@@ -339,37 +388,43 @@ def start_builtin_helper(
 
     work_dir = RUNTIME_DIR / "builtin" / "aether"
     work_dir.mkdir(parents=True, exist_ok=True)
+    overlay_json = ensure_psiphon_overlay(work_dir)
     aux_port = _pick_aux_port(socks_port)
     bind_main = f"127.0.0.1:{socks_port}"
     bind_aux = f"127.0.0.1:{aux_port}"
+
+    region = str(psiphon_region or "").strip().upper()
+    if region not in VALID_PSIPHON_CODES:
+        region = ""
 
     proc: subprocess.Popen | None = None
     last_err = ""
 
     if prof["id"] == "masque1":
         cfg_path = str(work_dir / "aether-masque1.toml")
-        # 1. Full-speed Germany DE via QUIC handshake migration + STUN/QUIC-v2 opener (Irancell/MCI/TCI UDP bypass)
-        # 2. Fragmented MASQUE H2 carrying Psiphon DE inside (hides Psiphon from Iran ISP DPI completely!)
-        # 3. Psiphon DE -> Fragmented MASQUE H2 (Cloudflare WARP DE)
+        # 1. Full-speed Germany DE via QUIC handshake migration + STUN/QUIC-v2 opener
+        # 2. Fragmented MASQUE H2 carrying Psiphon DE inside (ISP only sees fragmented Cloudflare HTTPS!)
+        # 3. Zero-Psiphon Direct Fragmented MASQUE H2 (guarantees connection even if Psiphon is blocked!)
+        # 4. Zero-Psiphon Direct MASQUE H3 + STUN/QUIC-v2 opener
         stages = [
             (
                 "MASQUE 1 (DE • HTTP/3 QUIC)",
                 [
                     "--masque", "--h3", "--handshake-via", "DE", "--exit-loc", "DE",
-                    "--opener", "auto", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "40",
+                    "--opener", "auto", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "20",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m1_h3"),
                     "--bind", bind_main,
                 ],
                 f"socks5 server listening on {bind_main}",
-                60.0,
+                28.0,
             ),
             (
                 "MASQUE 1 (DE • HTTP/2 Anti-DPI)",
                 [
-                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "45",
+                    "--masque", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "35",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m1_in"),
                     "--bind", bind_aux,
@@ -377,35 +432,43 @@ def start_builtin_helper(
                     "--psiphon-bind", bind_main,
                 ],
                 "psiphon is ready",
-                75.0,
+                55.0,
             ),
             (
-                "MASQUE 1 (DE • HTTP/2 WARP)",
+                "MASQUE 1 (Direct HTTP/2 Anti-DPI)",
                 [
-                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "45",
+                    "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "40",
                     "--masque-config", cfg_path,
-                    "--psiphon-dir", str(work_dir / "ps_m1_rev"),
                     "--bind", bind_main,
-                    "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                    "--psiphon-bind", bind_aux,
-                    "--exit-loc", "DE",
                 ],
                 f"socks5 server listening on {bind_main}",
-                75.0,
+                50.0,
+            ),
+            (
+                "MASQUE 1 (Direct HTTP/3 QUIC)",
+                [
+                    "--masque", "--h3", "--opener", "auto", "--fragment", "--noize", "gfw", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "30",
+                    "--masque-config", cfg_path,
+                    "--bind", bind_main,
+                ],
+                f"socks5 server listening on {bind_main}",
+                40.0,
             ),
         ]
     elif prof["id"] == "masque2":
         cfg_path = str(work_dir / "aether-masque2.toml")
-        # Straight to Anti-DPI Fragmented HTTP/2 TCP -> Always Germany DE (zero UDP wait!)
+        # Straight to Anti-DPI Fragmented HTTP/2 TCP (zero UDP wait!)
         # 1. Fragmented MASQUE H2 -> Psiphon DE inside (ISP only sees fragmented Cloudflare HTTPS!)
-        # 2. Psiphon DE -> Fragmented MASQUE H2 (Cloudflare WARP DE)
+        # 2. Zero-Psiphon Direct Fragmented MASQUE H2 (fast direct rescue on strict Iran ISPs!)
+        # 3. Psiphon DE -> Fragmented MASQUE H2 Reverse (when Cloudflare H2 edges are directly filtered)
         stages = [
             (
                 "MASQUE 2 (DE • HTTP/2 Anti-DPI)",
                 [
-                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "45",
+                    "--masque", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "35",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m2_in"),
                     "--bind", bind_aux,
@@ -413,13 +476,24 @@ def start_builtin_helper(
                     "--psiphon-bind", bind_main,
                 ],
                 "psiphon is ready",
-                75.0,
+                55.0,
+            ),
+            (
+                "MASQUE 2 (Direct HTTP/2 Anti-DPI)",
+                [
+                    "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "40",
+                    "--masque-config", cfg_path,
+                    "--bind", bind_main,
+                ],
+                f"socks5 server listening on {bind_main}",
+                50.0,
             ),
             (
                 "MASQUE 2 (DE • HTTP/2 WARP)",
                 [
-                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "45",
+                    "--masque", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "40",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m2_rev"),
                     "--bind", bind_main,
@@ -428,60 +502,56 @@ def start_builtin_helper(
                     "--exit-loc", "DE",
                 ],
                 f"socks5 server listening on {bind_main}",
-                75.0,
+                60.0,
             ),
         ]
     elif prof["id"] == "psiphon":
         cfg_path = str(work_dir / "aether-psiphon.toml")
-        # Standalone Psiphon with pre-loaded offline servers.txt (422 servers, 56 DE)
-        # 1. Auto DE (all 56 DE servers incl. FRONTED-MEEK!)
-        # 2. Pure CDN Fronting (ES/SE/JP CDN-fronted Meek over Fastly/CloudFront/Cloudflare/GitHub for ultra-strict ISPs!)
-        # 3. Auto fastest region
-        # 4. Ultra-censored ISP backup: Fragmented MASQUE H2 carrying Psiphon DE inside
+        reg_args = ["--psiphon-region", region] if region else []
+        reg_lbl = region if region else "Auto"
+        dir_suffix = region.lower() if region else "auto"
+        # Standalone Psiphon with pre-loaded offline 422 servers across 26 countries + DNS poisoning bypass
+        # 1. Auto (user's chosen country OR fastest among all 26 countries!)
+        # 2. Pure CDN Fronting (Fastly/CloudFront/Cloudflare/GitHub/Vercel/Bunny)
+        # 3. Anti-DPI Shield: Fragmented MASQUE H2 carrying Psiphon inside (works for ANY of the 26 countries!)
+        cdn_reg_args = ["--psiphon-region", region] if region in ("ES", "JP", "SE") else []
         stages = [
             (
-                "Psiphon (DE • Auto)",
+                f"Psiphon ({reg_lbl} • Auto)",
                 [
-                    "--psiphon-only", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                    "--psiphon-dir", str(work_dir / "ps_only_de"),
+                    "--psiphon-only", "--psiphon-mode", "auto",
+                    *reg_args,
+                    "--psiphon-dir", str(work_dir / f"ps_only_{dir_suffix}"),
                     "--bind", bind_main,
                 ],
                 "psiphon is ready",
-                55.0,
+                45.0,
             ),
             (
                 "Psiphon (CDN Fronting)",
                 [
                     "--psiphon-only", "--psiphon-mode", "cdn",
+                    *cdn_reg_args,
                     "--psiphon-dir", str(work_dir / "ps_only_cdn"),
                     "--bind", bind_main,
                 ],
                 "psiphon is ready",
-                55.0,
+                45.0,
             ),
             (
-                "Psiphon (Fastest Region)",
+                f"Psiphon ({reg_lbl} • HTTP/2 Anti-DPI)",
                 [
-                    "--psiphon-only", "--psiphon-mode", "auto",
-                    "--psiphon-dir", str(work_dir / "ps_only_any"),
-                    "--bind", bind_main,
-                ],
-                "psiphon is ready",
-                55.0,
-            ),
-            (
-                "Psiphon (DE • HTTP/2 Anti-DPI)",
-                [
-                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "45",
+                    "--masque", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "40",
                     "--masque-config", cfg_path,
-                    "--psiphon-dir", str(work_dir / "ps_only_h2"),
+                    "--psiphon-dir", str(work_dir / f"ps_h2_{dir_suffix}"),
                     "--bind", bind_aux,
-                    "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                    "--psiphon", "--psiphon-mode", "auto",
+                    *reg_args,
                     "--psiphon-bind", bind_main,
                 ],
                 "psiphon is ready",
-                75.0,
+                65.0,
             ),
         ]
     else:  # gool
@@ -489,55 +559,64 @@ def start_builtin_helper(
         wg_cfg_path = str(work_dir / "aether-gool-classic.toml")
         # 1. Real WireGuard-over-MASQUE HTTP/3 + STUN/QUIC-v2 opener + Foreign NAT64
         # 2. Real WireGuard-over-MASQUE HTTP/2 + Fragment + Foreign NAT64
-        # 3. Classic WARP-in-WARP with GFW obfuscation + API fragment
-        # 4. Safety fallback: Fragmented MASQUE H2 -> Psiphon DE
+        # 3. MASQUE-in-MASQUE HTTP/2 + Fragment (double-hop pure TCP, zero UDP/NAT64 needed!)
+        # 4. Classic WARP-in-WARP with GFW obfuscation + API fragment
+        # 5. Direct Fragmented MASQUE H2 safety net (zero-Psiphon rescue!)
         stages = [
             (
                 "Gool (WARP-in-MASQUE HTTP/3)",
                 [
-                    "--gool", "--h3", "--opener", "auto", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "35",
+                    "--gool", "--h3", "--opener", "auto", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "22",
                     "--masque-config", cfg_path,
                     "--bind", bind_main,
                 ],
                 f"socks5 server listening on {bind_main}",
-                45.0,
+                32.0,
             ),
             (
                 "Gool (WARP-in-MASQUE HTTP/2)",
                 [
-                    "--gool", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "45",
+                    "--gool", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "40",
                     "--masque-config", cfg_path,
                     "--bind", bind_main,
                 ],
                 f"socks5 server listening on {bind_main}",
-                75.0,
+                55.0,
+            ),
+            (
+                "Gool (MASQUE-in-MASQUE HTTP/2)",
+                [
+                    "--mim", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "40",
+                    "--masque-config", cfg_path,
+                    "--bind", bind_main,
+                ],
+                f"socks5 server listening on {bind_main}",
+                55.0,
             ),
             (
                 "Gool Classic (WARP-in-WARP GFW)",
                 [
-                    "--gool-classic", "--noize", "gfw", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "35",
+                    "--gool-classic", "--noize", "gfw", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "30",
                     "--wg-config", wg_cfg_path,
                     "--bind", bind_main,
                 ],
                 f"socks5 server listening on {bind_main}",
-                45.0,
+                40.0,
             ),
             (
-                "Gool (DE Anti-DPI Backup)",
+                "Gool (Direct HTTP/2 Anti-DPI)",
                 [
-                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "45",
+                    "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "40",
                     "--masque-config", cfg_path,
-                    "--psiphon-dir", str(work_dir / "ps_gool_in"),
-                    "--bind", bind_aux,
-                    "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                    "--psiphon-bind", bind_main,
+                    "--bind", bind_main,
                 ],
-                "psiphon is ready",
-                75.0,
+                f"socks5 server listening on {bind_main}",
+                50.0,
             ),
         ]
 
@@ -545,7 +624,7 @@ def start_builtin_helper(
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("Connection cancelled")
         proc, last_err = _run_aether_stage(
-            aether_exe, psiphon_exe, servers_txt, work_dir, args, ready_sub, socks_port, tout,
+            aether_exe, psiphon_exe, servers_txt, overlay_json, work_dir, args, ready_sub, socks_port, tout,
             stage_label, assign_job_fn, log, cancel_event=cancel_event,
         )
         if proc is not None:
@@ -557,9 +636,10 @@ def start_builtin_helper(
     if proc is None:
         raise RuntimeError(f"{prof['name']} failed to connect: {last_err}")
 
+    display_name = f"Psiphon • {region}" if (prof["id"] == "psiphon" and region) else prof["name"]
     synthetic_cfg: dict[str, Any] = {
         "id": -1,
-        "name": prof["name"],
+        "name": display_name,
         "protocol": "socks",
         "address": "127.0.0.1",
         "port": int(socks_port),
@@ -568,6 +648,7 @@ def start_builtin_helper(
         "network": "tcp",
         "security": "none",
         "builtin_mode": prof["id"],
+        "psiphon_region": region if prof["id"] == "psiphon" else "",
         "extra": {},
     }
     return proc, synthetic_cfg

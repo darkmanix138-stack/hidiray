@@ -304,10 +304,33 @@ def probe_builtin_gateways(tun_active: bool = False) -> dict[str, int]:
     """Quickly probe real TCP/TLS reachability from the user's current ISP to free-mode endpoints."""
     phys_idx = _get_physical_if_index() if tun_active else 0
     targets = {
-        "masque1": [("162.159.198.2", 443), ("162.159.198.2", 4443), ("162.159.197.2", 443)],
-        "masque2": [("162.159.198.2", 8443), ("162.159.198.2", 443), ("162.159.198.1", 443)],
-        "gool": [("162.159.192.1", 443), ("162.159.198.2", 443), ("188.114.97.2", 443)],
-        "psiphon": [("www.cloudflare.com", 443), ("github.com", 443), ("151.101.1.69", 443)],
+        "masque1": [
+            ("162.159.198.2", 443),
+            ("162.159.199.2", 443),
+            ("162.159.195.2", 443),
+            ("162.159.198.2", 4443),
+            ("188.114.96.3", 443),
+        ],
+        "masque2": [
+            ("162.159.198.2", 8443),
+            ("162.159.199.2", 443),
+            ("162.159.193.10", 443),
+            ("162.159.198.2", 443),
+            ("188.114.98.3", 443),
+        ],
+        "gool": [
+            ("162.159.192.1", 443),
+            ("162.159.199.2", 443),
+            ("162.159.198.2", 443),
+            ("188.114.97.2", 443),
+            ("188.114.96.3", 443),
+        ],
+        "psiphon": [
+            ("104.16.132.229", 443),
+            ("www.cloudflare.com", 443),
+            ("github.com", 443),
+            ("151.101.1.69", 443),
+        ],
     }
 
     def _probe_group(pairs: list[tuple[str, int]]) -> int:
@@ -356,9 +379,9 @@ def check_connection_health(
     with ThreadPoolExecutor(max_workers=4) as pool:
         f_builtin = pool.submit(probe_builtin_gateways, tun_active)
         if http_port:
-            f_google = pool.submit(_http_via_local_proxy, http_port, test_url, 6.5, 2)
-            f_yt = pool.submit(_http_via_local_proxy, http_port, "https://www.youtube.com/generate_204", 6.5, 1)
-            f_ip = pool.submit(check_external_ip, http_port, 6.5)
+            f_google = pool.submit(_http_via_local_proxy, http_port, test_url, 9.0, 2)
+            f_yt = pool.submit(_http_via_local_proxy, http_port, "https://www.youtube.com/generate_204", 9.0, 1)
+            f_ip = pool.submit(check_external_ip, http_port, 9.0)
 
             g_ms = f_google.result()
             y_ms = f_yt.result()

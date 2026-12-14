@@ -3043,6 +3043,40 @@ html[data-theme="cloud"] .manual-badge { color: #b45309; }
   text-overflow: ellipsis;
   max-width: 100%;
 }
+.psiphon-loc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-surface) 74%, transparent);
+}
+.psiphon-loc-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.psiphon-loc-select {
+  flex: 1;
+  min-width: 0;
+  max-width: 210px;
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  outline: none;
+  cursor: pointer;
+}
+.psiphon-loc-select:focus {
+  border-color: var(--accent);
+}
 .best-list {
   max-height: 290px;
   overflow-y: auto;

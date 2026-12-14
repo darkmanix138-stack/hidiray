@@ -47,7 +47,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_VPN = 101
         private const val REQ_NOTIF = 102
         private const val REQ_INSTALL_UNKNOWN = 103
-        const val APP_VERSION = "2.3.1"
+        const val APP_VERSION = "2.4.0"
         const val GITHUB_URL = "https://github.com/darkmanix138-stack/hidiray"
     }
 
@@ -403,10 +403,10 @@ class MainActivity : AppCompatActivity() {
         fun testHealth() {
             scope.launch(Dispatchers.IO) {
                 val probes = mapOf(
-                    "masque1" to listOf("162.159.198.2" to 443, "162.159.198.2" to 4443),
-                    "masque2" to listOf("162.159.198.2" to 8443, "162.159.198.2" to 443),
-                    "gool" to listOf("162.159.192.1" to 443, "162.159.198.2" to 443),
-                    "psiphon" to listOf("www.cloudflare.com" to 443, "github.com" to 443)
+                    "masque1" to listOf("162.159.198.2" to 443, "162.159.199.2" to 443, "162.159.195.2" to 443, "162.159.198.2" to 4443, "188.114.96.3" to 443),
+                    "masque2" to listOf("162.159.198.2" to 8443, "162.159.199.2" to 443, "162.159.193.10" to 443, "162.159.198.2" to 443, "188.114.98.3" to 443),
+                    "gool" to listOf("162.159.192.1" to 443, "162.159.199.2" to 443, "162.159.198.2" to 443, "188.114.97.2" to 443, "188.114.96.3" to 443),
+                    "psiphon" to listOf("104.16.132.229" to 443, "www.cloudflare.com" to 443, "github.com" to 443, "151.101.1.69" to 443)
                 )
                 val bPings = JSONObject()
                 val jobs = probes.map { (key, list) ->

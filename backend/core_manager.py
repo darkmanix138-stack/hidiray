@@ -264,6 +264,8 @@ class CoreManager:
         # Auto-reconnect context (recovers automatically if core drops on network switch / sleep)
         self._last_connect_args: dict[str, Any] | None = None
         self._reconnect_attempts: int = 0
+        self._connect_cancel: threading.Event = threading.Event()
+        self.active_psiphon_region: str = ""
 
         atexit.register(self.shutdown)
 
@@ -325,6 +327,7 @@ class CoreManager:
                 "last_error": self.last_error,
                 "active_core": self.active_core,
                 "active_builtin_mode": self.active_builtin_mode,
+                "active_psiphon_region": self.active_psiphon_region,
                 "active_config_id": self.active_config.get("id") if self.active_config else None,
                 "active_config_name": self.active_config.get("name") if self.active_config else "",
                 "active_config_protocol": self.active_config.get("protocol") if self.active_config else "",
@@ -380,11 +383,15 @@ class CoreManager:
         b_prof = get_builtin_profile(b_mode) if b_mode else None
         init_cfg = config or ({"id": -1, "name": b_prof["name"], "protocol": "builtin", "address": b_prof["transport"], "port": 443} if b_prof else {})
 
+        cancel_evt = threading.Event()
+        ps_region = str(settings.get("psiphon_region") or "").strip().upper()
         with self._lock:
             self._disconnect_locked(emit_event=False)
+            self._connect_cancel = cancel_evt
             self.status = "connecting"
             self.last_error = ""
             self.active_builtin_mode = b_mode if b_prof else ""
+            self.active_psiphon_region = ps_region if b_mode == "psiphon" else ""
             self.active_config = init_cfg
             self.active_auto_sub_id = auto_sub_id
             self.selected_auto_node = ""
@@ -406,7 +413,6 @@ class CoreManager:
 
             # Built-in free configless mode (MASQUE 1 / MASQUE 2 / Gool / Psiphon)
             if b_prof:
-                self._stop_event.clear()
                 cleanup_orphan_cores(CORES_DIR)
                 helper_port = _pick_free_port(10860)
                 helper_proc, synthetic_cfg = start_builtin_helper(
@@ -414,8 +420,12 @@ class CoreManager:
                     helper_port,
                     assign_job_fn=lambda p: _assign_process_to_job(self._job_handle, p),
                     log_fn=lambda lvl, msg: self.log(lvl, msg, source=b_prof["engine"]),
-                    cancel_event=self._stop_event,
+                    cancel_event=cancel_evt,
+                    psiphon_region=ps_region,
                 )
+                if cancel_evt.is_set():
+                    terminate_proc_tree(helper_proc)
+                    return self.get_state()
                 with self._lock:
                     self._helper_proc = helper_proc
                 config = synthetic_cfg
@@ -618,12 +628,15 @@ class CoreManager:
         except Exception as exc:
             if helper_proc is not None:
                 terminate_proc_tree(helper_proc)
+            if cancel_evt.is_set():
+                return self.get_state()
             with self._lock:
                 self.status = "error"
                 self.last_error = str(exc)
                 self._proc = None
                 self._helper_proc = None
                 self.active_builtin_mode = ""
+                self.active_psiphon_region = ""
             clear_system_proxy()
             self.log("ERROR", f"Connection error: {exc}")
             state = self.get_state()
@@ -710,6 +723,7 @@ class CoreManager:
 
     def _disconnect_locked(self, emit_event: bool = True) -> None:
         self._stop_event.set()
+        self._connect_cancel.set()
         proc = self._proc
         self._proc = None
         if proc is not None:
@@ -722,6 +736,7 @@ class CoreManager:
             terminate_proc_tree(hproc)
             self.log("INFO", "Stopped built-in tunnel engine.")
         self.active_builtin_mode = ""
+        self.active_psiphon_region = ""
 
         if self.active_proxy_mode in ("system", "pac") or self.status == "connected":
             clear_system_proxy()

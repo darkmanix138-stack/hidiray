@@ -27,14 +27,43 @@
 
   const S = {
     view: "home",
-    version: "2.3.1",
+    version: "2.4.0",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "2.3.1", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "2.4.0", download_url: "", release_url: "" },
     updateDl: { status: "idle", percent: 0, downloaded_bytes: 0, total_bytes: 0, speed_bps: 0, version: "", error: "" },
     healthBusy: false,
     healthInfo: null,
     builtinPings: {},
+    psiphonRegions: [
+      { code: "", flag: "⚡", name_fa: "خودکار • سریع‌ترین", name_en: "Auto • Fastest" },
+      { code: "DE", flag: "🇩🇪", name_fa: "آلمان", name_en: "Germany" },
+      { code: "NL", flag: "🇳🇱", name_fa: "هلند", name_en: "Netherlands" },
+      { code: "US", flag: "🇺🇸", name_fa: "آمریکا", name_en: "United States" },
+      { code: "GB", flag: "🇬🇧", name_fa: "انگلیس", name_en: "United Kingdom" },
+      { code: "CA", flag: "🇨🇦", name_fa: "کانادا", name_en: "Canada" },
+      { code: "FR", flag: "🇫🇷", name_fa: "فرانسه", name_en: "France" },
+      { code: "SE", flag: "🇸🇪", name_fa: "سوئد", name_en: "Sweden" },
+      { code: "CH", flag: "🇨🇭", name_fa: "سوئیس", name_en: "Switzerland" },
+      { code: "ES", flag: "🇪🇸", name_fa: "اسپانیا", name_en: "Spain" },
+      { code: "SG", flag: "🇸🇬", name_fa: "سنگاپور", name_en: "Singapore" },
+      { code: "JP", flag: "🇯🇵", name_fa: "ژاپن", name_en: "Japan" },
+      { code: "PL", flag: "🇵🇱", name_fa: "لهستان", name_en: "Poland" },
+      { code: "IT", flag: "🇮🇹", name_fa: "ایتالیا", name_en: "Italy" },
+      { code: "AT", flag: "🇦🇹", name_fa: "اتریش", name_en: "Austria" },
+      { code: "FI", flag: "🇫🇮", name_fa: "فنلاند", name_en: "Finland" },
+      { code: "NO", flag: "🇳🇴", name_fa: "نروژ", name_en: "Norway" },
+      { code: "BE", flag: "🇧🇪", name_fa: "بلژیک", name_en: "Belgium" },
+      { code: "DK", flag: "🇩🇰", name_fa: "دانمارک", name_en: "Denmark" },
+      { code: "IE", flag: "🇮🇪", name_fa: "ایرلند", name_en: "Ireland" },
+      { code: "CZ", flag: "🇨🇿", name_fa: "چک", name_en: "Czechia" },
+      { code: "RO", flag: "🇷🇴", name_fa: "رومانی", name_en: "Romania" },
+      { code: "RS", flag: "🇷🇸", name_fa: "صربستان", name_en: "Serbia" },
+      { code: "LT", flag: "🇱🇹", name_fa: "لیتوانی", name_en: "Lithuania" },
+      { code: "IN", flag: "🇮🇳", name_fa: "هند", name_en: "India" },
+      { code: "AU", flag: "🇦🇺", name_fa: "استرالیا", name_en: "Australia" },
+      { code: "BR", flag: "🇧🇷", name_fa: "برزیل", name_en: "Brazil" },
+    ],
     updateDismissed: false,
     checkingUpdate: false,
     state: { status: "disconnected", proxy_mode: "system", active_builtin_mode: "", uptime: 0, up_speed: 0, down_speed: 0, total_up: 0, total_down: 0 },
@@ -108,6 +137,9 @@
     S.configs = data.configs || [];
     S.routing_rules = data.routing_rules || [];
     S.cores = data.cores || S.cores;
+    if (Array.isArray(data.psiphon_regions) && data.psiphon_regions.length) {
+      S.psiphonRegions = data.psiphon_regions;
+    }
     S.logs = data.logs || [];
 
     applyTheme(S.settings.theme || "dark");
@@ -1020,12 +1052,16 @@
     const activeBuiltin = (isConn || isBusy)
       ? (S.state.active_builtin_mode || "")
       : (S.settings.selected_builtin_mode || "");
-    const builtinNames = { masque1: "MASQUE 1", masque2: "MASQUE 2", gool: "Gool", psiphon: "Psiphon" };
+    const curPsReg = String(S.settings.psiphon_region || "").toUpperCase();
+    const curPsObj = S.psiphonRegions.find((r) => r.code === curPsReg) || S.psiphonRegions[0];
+    const psRegLabel = curPsObj ? `${curPsObj.flag} ${window.currentLang === "fa" ? curPsObj.name_fa : curPsObj.name_en}` : "⚡ Auto";
+    const psRegShort = curPsReg ? `${curPsObj.flag} ${curPsReg}` : (window.currentLang === "fa" ? "⚡ خودکار" : "⚡ Auto");
+    const builtinNames = { masque1: "MASQUE 1", masque2: "MASQUE 2", gool: "Gool", psiphon: curPsReg ? `Psiphon • ${curPsReg}` : "Psiphon" };
     const builtinSubs = {
       masque1: "🇩🇪 DE • HTTP/3 + HTTP/2 • FREE",
       masque2: "🇩🇪 DE • HTTP/2 Anti-DPI • FREE",
       gool: "WARP-in-MASQUE • FREE",
-      psiphon: "🇩🇪 DE • Psiphon Anti-DPI • FREE",
+      psiphon: `${psRegLabel} • Psiphon • FREE`,
     };
     const renderBp = (k) => {
       const v = S.builtinPings ? S.builtinPings[k] : undefined;
@@ -1122,9 +1158,15 @@
               </button>
               <button type="button" class="free-mode-btn ${activeBuiltin === "psiphon" ? "active" : ""}" data-builtin-mode="psiphon">
                 <span class="free-mode-name">Psiphon</span>
-                <span class="free-mode-sub">🇩🇪 DE • Anti-DPI</span>
+                <span class="free-mode-sub">${psRegShort}</span>
                 ${renderBp("psiphon")}
               </button>
+            </div>
+            <div class="psiphon-loc-row">
+              <span class="psiphon-loc-label">🌍 ${window.t("psiphonLocationLabel")}</span>
+              <select id="selPsiphonRegion" class="psiphon-loc-select">
+                ${S.psiphonRegions.map((r) => `<option value="${r.code}" ${r.code === curPsReg ? "selected" : ""}>${r.flag} ${window.FMT.esc(window.currentLang === "fa" ? r.name_fa : r.name_en)}${r.code ? " • " + r.code : ""}</option>`).join("")}
+              </select>
             </div>
             ${S.healthInfo && S.healthInfo.via_proxy ? `
               <div class="health-result-strip ${S.healthInfo.healthy ? "" : "bad"}">
@@ -1290,6 +1332,19 @@
     });
     const btnFreeHealth = document.getElementById("btnFreeHealth");
     if (btnFreeHealth) btnFreeHealth.onclick = () => runHealthCheck();
+    const selPsReg = document.getElementById("selPsiphonRegion");
+    if (selPsReg) {
+      selPsReg.onchange = async () => {
+        const reg = selPsReg.value || "";
+        S.settings = await window.API.put("/api/settings", { psiphon_region: reg });
+        if (S.state.status === "connected" && S.state.active_builtin_mode === "psiphon") {
+          S.healthInfo = null;
+          await connectTo({ builtin_mode: "psiphon", psiphon_region: reg });
+        } else {
+          renderCurrentView();
+        }
+      };
+    }
 
     document.querySelectorAll(".source-chip").forEach((chip) => {
       chip.onclick = async () => {

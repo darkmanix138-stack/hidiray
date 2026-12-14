@@ -17,6 +17,7 @@ class Storage(context: Context) {
         if (!obj.has("lite_mode")) obj.put("lite_mode", false)
         if (!obj.has("selected_config_id")) obj.put("selected_config_id", "")
         if (!obj.has("selected_builtin_mode")) obj.put("selected_builtin_mode", "")
+        if (!obj.has("psiphon_region")) obj.put("psiphon_region", "")
         obj
     }
 

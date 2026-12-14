@@ -49,6 +49,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "selected_config_id": None,
     "selected_sub_id": None,
     "selected_builtin_mode": "",
+    "psiphon_region": "",
     "auto_select_mode": False,
     "window_width": 960,
     "window_height": 640,

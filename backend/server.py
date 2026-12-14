@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from backend import __author__, __github__, __version__
-from backend.builtin_tunnel import BUILTIN_PROFILES, get_builtin_profile
+from backend.builtin_tunnel import BUILTIN_PROFILES, PSIPHON_REGIONS, VALID_PSIPHON_CODES, get_builtin_profile
 from backend.config_builder import (
     build_singbox_config,
     build_xray_config,
@@ -297,6 +297,7 @@ class HidiRayApp:
             "routing_rules": self.db.list_routing_rules(),
             "cores": self.downloader.get_status(settings),
             "builtin_profiles": list(BUILTIN_PROFILES.values()),
+            "psiphon_regions": PSIPHON_REGIONS,
             "logs": self.core.get_logs(250),
         }
 
@@ -306,7 +307,13 @@ class HidiRayApp:
         sub_id: int | None = None,
         auto_mode: bool | None = None,
         builtin_mode: str | None = None,
+        psiphon_region: str | None = None,
     ) -> dict[str, Any]:
+        if psiphon_region is not None:
+            reg = str(psiphon_region).strip().upper()
+            if reg not in VALID_PSIPHON_CODES:
+                reg = ""
+            self.db.update_settings({"psiphon_region": reg})
         settings = self.db.get_settings()
         rules = self.db.list_routing_rules()
 
@@ -895,6 +902,7 @@ def _make_handler(app: HidiRayApp):
                         sub_id=body.get("sub_id"),
                         auto_mode=body.get("auto_mode"),
                         builtin_mode=body.get("builtin_mode"),
+                        psiphon_region=body.get("psiphon_region"),
                     )
                     self._send_json(state)
                     return

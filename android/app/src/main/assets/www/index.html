@@ -222,6 +222,9 @@ html.lite *, html.lite *::before, html.lite *::after { backdrop-filter: none !im
 .sw span::before { content: ""; position: absolute; width: 18px; height: 18px; border-radius: 50%; left: 3px; top: 3px; background: #fff; transition: .2s; }
 .sw input:checked + span { background: var(--accent); }
 .sw input:checked + span::before { transform: translateX(18px); }
+.ps-loc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 78%, transparent); margin-top: 2px; }
+.ps-loc-lbl { font-size: 11.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.ps-loc-sel { flex: 1; min-width: 0; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-family: inherit; font-size: 12px; font-weight: 700; outline: none; }
 </style>
 </head>
 <body>
@@ -292,6 +295,7 @@ const DICT = {
     noReach:"پاسخی دریافت نشد",
     freeTitle:"اتصال رایگان بدون کانفیگ", freeTag:"رایگان",
     health:"تست پینگ و سلامت", healthOk:"اتصال سالم", healthBad:"عدم پاسخ",
+    psLoc:"لوکیشن سایفون",
     quickCfgs:"دسترسی سریع کانفیگ‌ها", searchHint:"جستجوی سریع کانفیگ..."
   },
   en: {
@@ -308,11 +312,24 @@ const DICT = {
     noReach:"No reachable servers",
     freeTitle:"Free No-Config Connect", freeTag:"FREE",
     health:"Ping & Health", healthOk:"Healthy", healthBad:"Unreachable",
+    psLoc:"Psiphon Location",
     quickCfgs:"Quick Configs", searchHint:"Quick search configs..."
   }
 };
+const PS_REGIONS = [
+  ["","⚡","خودکار • سریع‌ترین","Auto • Fastest"],
+  ["DE","🇩🇪","آلمان","Germany"],["NL","🇳🇱","هلند","Netherlands"],["US","🇺🇸","آمریکا","United States"],
+  ["GB","🇬🇧","انگلیس","United Kingdom"],["CA","🇨🇦","کانادا","Canada"],["FR","🇫🇷","فرانسه","France"],
+  ["SE","🇸🇪","سوئد","Sweden"],["CH","🇨🇭","سوئیس","Switzerland"],["ES","🇪🇸","اسپانیا","Spain"],
+  ["SG","🇸🇬","سنگاپور","Singapore"],["JP","🇯🇵","ژاپن","Japan"],["PL","🇵🇱","لهستان","Poland"],
+  ["IT","🇮🇹","ایتالیا","Italy"],["AT","🇦🇹","اتریش","Austria"],["FI","🇫🇮","فنلاند","Finland"],
+  ["NO","🇳🇴","نروژ","Norway"],["BE","🇧🇪","بلژیک","Belgium"],["DK","🇩🇰","دانمارک","Denmark"],
+  ["IE","🇮🇪","ایرلند","Ireland"],["CZ","🇨🇿","چک","Czechia"],["RO","🇷🇴","رومانی","Romania"],
+  ["RS","🇷🇸","صربستان","Serbia"],["LT","🇱🇹","لیتوانی","Lithuania"],["IN","🇮🇳","هند","India"],
+  ["AU","🇦🇺","استرالیا","Australia"],["BR","🇧🇷","برزیل","Brazil"]
+];
 const B = window.AndroidBridge;
-let S = { view:"home", cfgTab:"manual", homeSearch:"", version:"2.3.1", author:"DarkManix", github:"https://github.com/darkmanix138-stack/hidiray", state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0,active_builtin_mode:""}, settings:{theme:"midnight",language:"fa",bypass_iran:true,lite_mode:false,selected_builtin_mode:""}, configs:[], subscriptions:[], groups:[], update:null, health:null, bPings:{} };
+let S = { view:"home", cfgTab:"manual", homeSearch:"", version:"2.4.0", author:"DarkManix", github:"https://github.com/darkmanix138-stack/hidiray", state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0,active_builtin_mode:"",active_psiphon_region:""}, settings:{theme:"midnight",language:"fa",bypass_iran:true,lite_mode:false,selected_builtin_mode:"",psiphon_region:""}, configs:[], subscriptions:[], groups:[], update:null, health:null, bPings:{} };
 function L() { return S.settings.language === "en" ? "en" : "fa"; }
 function T(k) { return (DICT[L()] && DICT[L()][k]) || k; }
 function esc(s) { return String(s||"").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[m])); }
@@ -432,8 +449,12 @@ function renderHome(v) {
   const q = (S.homeSearch || "").trim().toLowerCase();
   const sorted = sortByPing(S.configs).filter(c => !q || (c.name||"").toLowerCase().includes(q) || (c.address||"").toLowerCase().includes(q));
   const quickList = sorted.slice(0, 12);
-  const activeName = activeB==="masque1" ? "MASQUE 1" : activeB==="masque2" ? "MASQUE 2" : activeB==="psiphon" ? "Psiphon" : activeB==="gool" ? "Gool" : (sel ? sel.name : T("noCfg"));
-  const activeSub = activeB==="masque1" ? "DE • HTTP/3 + HTTP/2 • FREE" : activeB==="masque2" ? "DE • HTTP/2 Anti-DPI • FREE" : activeB==="psiphon" ? "DE • Psiphon Anti-DPI • FREE" : activeB==="gool" ? "WARP-in-MASQUE • FREE" : (sel ? `${sel.protocol.toUpperCase()} • ${sel.address}:${sel.port}` : "—");
+  const curPsReg = String(S.settings.psiphon_region || "").toUpperCase();
+  const curPs = PS_REGIONS.find(r => r[0] === curPsReg) || PS_REGIONS[0];
+  const psSub = curPsReg ? `${curPs[1]} ${curPsReg}` : (L()==="fa" ? "⚡ خودکار" : "⚡ Auto");
+  const psFull = `${curPs[1]} ${L()==="fa" ? curPs[2] : curPs[3]}`;
+  const activeName = activeB==="masque1" ? "MASQUE 1" : activeB==="masque2" ? "MASQUE 2" : activeB==="psiphon" ? (curPsReg ? `Psiphon • ${curPsReg}` : "Psiphon") : activeB==="gool" ? "Gool" : (sel ? sel.name : T("noCfg"));
+  const activeSub = activeB==="masque1" ? "DE • HTTP/3 + HTTP/2 • FREE" : activeB==="masque2" ? "DE • HTTP/2 Anti-DPI • FREE" : activeB==="psiphon" ? `${psFull} • Psiphon • FREE` : activeB==="gool" ? "WARP-in-MASQUE • FREE" : (sel ? `${sel.protocol.toUpperCase()} • ${sel.address}:${sel.port}` : "—");
   const fp = k => { const x = S.bPings && S.bPings[k]; return x===undefined ? "" : (x>0 ? `<em class="fp">${x} ms</em>` : `<em class="fp bad">✕</em>`); };
   v.innerHTML = `
     <section class="card free-box">
@@ -445,7 +466,13 @@ function renderHome(v) {
         <button class="free-btn ${activeB==="masque1"?"active":""}" data-builtin="masque1"><strong>MASQUE 1</strong><span>🇩🇪 DE</span>${fp("masque1")}</button>
         <button class="free-btn ${activeB==="masque2"?"active":""}" data-builtin="masque2"><strong>MASQUE 2</strong><span>🇩🇪 DE</span>${fp("masque2")}</button>
         <button class="free-btn ${activeB==="gool"?"active":""}" data-builtin="gool"><strong>Gool</strong><span>WARP+</span>${fp("gool")}</button>
-        <button class="free-btn ${activeB==="psiphon"?"active":""}" data-builtin="psiphon"><strong>Psiphon</strong><span>🇩🇪 DE</span>${fp("psiphon")}</button>
+        <button class="free-btn ${activeB==="psiphon"?"active":""}" data-builtin="psiphon"><strong>Psiphon</strong><span>${psSub}</span>${fp("psiphon")}</button>
+      </div>
+      <div class="ps-loc-row">
+        <span class="ps-loc-lbl">🌍 ${T("psLoc")}</span>
+        <select class="ps-loc-sel" id="selPsReg">
+          ${PS_REGIONS.map(r => `<option value="${r[0]}" ${r[0]===curPsReg?"selected":""}>${r[1]} ${esc(L()==="fa"?r[2]:r[3])}${r[0]?" • "+r[0]:""}</option>`).join("")}
+        </select>
       </div>
       ${S.health && S.health.via_proxy ? `<div class="health-strip ${S.health.healthy?"":"bad"}"><span>${S.health.healthy ? "✅ "+T("healthOk") : "❌ "+T("healthBad")}</span><span style="font-family:monospace;direction:ltr">${S.health.ping_ms>0?S.health.ping_ms+" ms":"—"}${S.health.country_code?" • "+S.health.country_code:""}${S.health.ip?" • "+esc(S.health.ip):""}</span></div>` : ""}
     </section>
@@ -504,6 +531,15 @@ function renderHome(v) {
   });
   const btnFH = document.getElementById("btnFreeHealth");
   if(btnFH) btnFH.onclick = () => { toast("🩺 ..."); B && B.testHealth(); };
+  const selPs = document.getElementById("selPsReg");
+  if(selPs) selPs.onchange = () => {
+    const reg = selPs.value || "";
+    S.settings.psiphon_region = reg;
+    if(B) {
+      loadBoot(JSON.parse(B.saveSettings(JSON.stringify({ psiphon_region: reg }))));
+      if(isOn && activeB === "psiphon") { S.health = null; B.connect("builtin:psiphon"); }
+    } else renderHome(v);
+  };
   document.getElementById("btnGoCfgs").onclick = () => { S.view="configs"; render(); };
   document.getElementById("btnPingBest").onclick = () => { toast("⚡ ..."); B && B.pingConfigs("[]", false); };
   document.getElementById("btnConnBest").onclick = () => { toast("🏆 ..."); B && B.pingConfigs("[]", true); };
