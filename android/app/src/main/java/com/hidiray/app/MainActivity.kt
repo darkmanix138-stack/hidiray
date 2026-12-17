@@ -47,7 +47,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_VPN = 101
         private const val REQ_NOTIF = 102
         private const val REQ_INSTALL_UNKNOWN = 103
-        const val APP_VERSION = "2.5.0"
+        const val APP_VERSION = "2.5.1"
         const val GITHUB_URL = "https://github.com/darkmanix138-stack/hidiray"
     }
 

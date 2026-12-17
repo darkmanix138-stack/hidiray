@@ -22,6 +22,7 @@ import java.io.FileOutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.InflaterInputStream
 
@@ -85,7 +86,7 @@ class HidiRayVpnService : VpnService() {
     private var tunInterface: ParcelFileDescriptor? = null
     private var coreController: CoreController? = null
     private var helperProcess: Process? = null
-    @Volatile private var connectingProc: Process? = null
+    private val connectingProcs = CopyOnWriteArrayList<Process>()
     private var helperDrainJob: Job? = null
     private var statsJob: Job? = null
     private var tunnelJob: Job? = null
@@ -130,17 +131,36 @@ class HidiRayVpnService : VpnService() {
         return dir to (ok && File(dir, "geosite.dat").length() > 100_000L && File(dir, "geoip.dat").length() > 100_000L)
     }
 
-    private fun pickFreePort(preferred: Int = 10860): Int {
-        for (p in preferred..(preferred + 30)) {
+    private fun pickFreePorts(preferred: Int = 10860, count: Int = 6): List<Int> {
+        val chosen = mutableListOf<Int>()
+        val used = mutableSetOf<Int>()
+        for (p in preferred..(preferred + 120)) {
+            if (chosen.size >= count) break
+            if (p in used) continue
             try {
-                ServerSocket(p).use { return p }
+                ServerSocket(p).use {
+                    chosen.add(p)
+                    used.add(p)
+                }
             } catch (_: Exception) {}
         }
-        return try {
-            ServerSocket(0).use { it.localPort }
-        } catch (_: Exception) {
-            preferred
+        while (chosen.size < count) {
+            val fallback = try {
+                ServerSocket(0).use { it.localPort }
+            } catch (_: Exception) {
+                preferred + chosen.size + 1
+            }
+            if (fallback !in used) {
+                chosen.add(fallback)
+                used.add(fallback)
+            } else {
+                var f = preferred + chosen.size + 1
+                while (f in used) f++
+                chosen.add(f)
+                used.add(f)
+            }
         }
+        return chosen
     }
 
     private fun isProcessRunning(p: Process): Boolean {
@@ -152,23 +172,38 @@ class HidiRayVpnService : VpnService() {
         }
     }
 
-    private fun waitProcessFinish(p: Process, timeoutMs: Long): Int? {
-        val end = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < end) {
-            try {
-                return p.exitValue()
-            } catch (_: IllegalThreadStateException) {
-                Thread.sleep(150)
-            }
+    private data class AetherRacer(
+        val id: String,
+        val delayMs: Long,
+        val argsFn: (String, String) -> List<String>,
+        val readyFn: (String) -> String
+    )
+
+    private class ActiveSlot(
+        val racer: AetherRacer,
+        val port: Int,
+        val auxPort: Int,
+        var started: Boolean = false,
+        var proc: Process? = null,
+        var drainJob: Job? = null,
+        val readyFlag: AtomicBoolean = AtomicBoolean(false)
+    )
+
+    private fun loadLastWinner(workDir: File, key: String): String {
+        return try {
+            val f = File(workDir, "last_winner_$key.json")
+            if (f.exists()) JSONObject(f.readText(Charsets.UTF_8)).optString("id", "") else ""
+        } catch (_: Exception) {
+            ""
         }
-        return null
     }
 
-    private data class AetherStage(
-        val args: List<String>,
-        val readySubstr: String,
-        val timeoutMs: Long
-    )
+    private fun saveLastWinner(workDir: File, key: String, id: String) {
+        try {
+            val f = File(workDir, "last_winner_$key.json")
+            f.writeText(JSONObject().put("id", id).put("ts", System.currentTimeMillis()).toString(), Charsets.UTF_8)
+        } catch (_: Exception) {}
+    }
 
     private fun destroyProcessTree(proc: Process?) {
         if (proc == null) return
@@ -215,7 +250,7 @@ class HidiRayVpnService : VpnService() {
     private fun ensurePsiphonOverlay(workDir: File): File? {
         return try {
             val target = File(workDir, "psiphon-overlay.json")
-            val payload = """{"DNSResolverAlternateServers":["1.1.1.1","1.0.0.1","8.8.8.8"]}"""
+            val payload = """{"DNSResolverAlternateServers":["1.1.1.1","1.0.0.1","8.8.8.8","9.9.9.9"]}"""
             if (!target.exists() || target.readText(Charsets.UTF_8).trim() != payload) {
                 target.writeText(payload, Charsets.UTF_8)
             }
@@ -230,11 +265,9 @@ class HidiRayVpnService : VpnService() {
         val nativeDir = File(applicationInfo.nativeLibraryDir)
         val serversTxt = ensurePsiphonServers(workDir)
         val overlayJson = ensurePsiphonOverlay(workDir)
-        val socksPort = pickFreePort(10860)
-        val auxPort = pickFreePort(socksPort + 1)
-        val bindMain = "127.0.0.1:$socksPort"
-        val bindAux = "127.0.0.1:$auxPort"
         val region = psiphonRegion.trim().uppercase().let { if (it in VALID_PSIPHON_REGIONS) it else "" }
+        val cacheKey = if (mode == "psiphon" && region.isNotEmpty()) "${mode}_${region.lowercase()}" else mode
+        val lastWinner = loadLastWinner(workDir, cacheKey)
 
         fun buildProc(args: List<String>): ProcessBuilder {
             return ProcessBuilder(args).apply {
@@ -259,13 +292,12 @@ class HidiRayVpnService : VpnService() {
             throw IllegalStateException(if (en) "$label engine not bundled" else "موتور $label یافت نشد")
         }
 
-        val base = listOf(
+        val directBase = listOf(
             bin.absolutePath,
             "--native-lib-dir", nativeDir.absolutePath,
             "--perf", "low",
             "--fragment",
             "--turbo",
-            "--no-quick-reconnect",
             "-4"
         )
         val revBase = listOf(
@@ -273,115 +305,173 @@ class HidiRayVpnService : VpnService() {
             "--native-lib-dir", nativeDir.absolutePath,
             "--perf", "low",
             "--turbo",
-            "--no-quick-reconnect",
             "-4"
         )
+        val readySocks: (String) -> String = { bm -> "socks5 server listening on $bm" }
+        val readyPs: (String) -> String = { _ -> "psiphon is ready" }
 
-        val stages = when (mode) {
+        val wave1 = mutableListOf<AetherRacer>()
+        val wave2 = mutableListOf<AetherRacer>()
+
+        when (mode) {
             "masque1" -> {
-                val cfg = File(workDir, "aether-masque1.toml").absolutePath
-                listOf(
-                    AetherStage(
-                        base + listOf(
-                            "--masque", "--h3", "--handshake-via", "DE", "--exit-loc", "DE",
-                            "--opener", "auto", "--startup-secs", "18",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_m1_h3").absolutePath,
-                            "--bind", bindMain
-                        ),
-                        "socks5 server listening on $bindMain",
-                        24_000L
+                wave1.addAll(listOf(
+                    AetherRacer(
+                        "m1_rev_de", 0L,
+                        { bm, ba ->
+                            revBase + listOf(
+                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "55",
+                                "--masque-config", File(workDir, "aether-m1-rev-de.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_m1_rev_de").absolutePath,
+                                "--bind", bm,
+                                "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                                "--psiphon-bind", ba
+                            )
+                        },
+                        readySocks
                     ),
-                    AetherStage(
-                        base + listOf(
-                            "--masque", "--h2", "--startup-secs", "24",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_m1_in").absolutePath,
-                            "--bind", bindAux,
-                            "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                            "--psiphon-bind", bindMain
-                        ),
-                        "psiphon is ready",
-                        34_000L
+                    AetherRacer(
+                        "m1_h3_de", 0L,
+                        { bm, _ ->
+                            directBase + listOf(
+                                "--masque", "--h3", "--handshake-via", "DE", "--exit-loc", "DE",
+                                "--opener", "auto", "--quick-reconnect", "--startup-secs", "28",
+                                "--masque-config", File(workDir, "aether-m1-h3.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_m1_h3").absolutePath,
+                                "--bind", bm
+                            )
+                        },
+                        readySocks
                     ),
-                    AetherStage(
-                        revBase + listOf(
-                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "45",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_m1_rev").absolutePath,
-                            "--bind", bindMain,
-                            "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                            "--psiphon-bind", bindAux
-                        ),
-                        "socks5 server listening on $bindMain",
-                        68_000L
-                    ),
-                    AetherStage(
-                        revBase + listOf(
-                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "45",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_m1_rev_cdn").absolutePath,
-                            "--bind", bindMain,
-                            "--psiphon-reverse", "--psiphon-mode", "cdn",
-                            "--psiphon-bind", bindAux
-                        ),
-                        "socks5 server listening on $bindMain",
-                        68_000L
+                    AetherRacer(
+                        "m1_rev_cdn", 3_500L,
+                        { bm, ba ->
+                            revBase + listOf(
+                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "58",
+                                "--masque-config", File(workDir, "aether-m1-rev-cdn.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_m1_rev_cdn").absolutePath,
+                                "--bind", bm,
+                                "--psiphon-reverse", "--psiphon-mode", "cdn",
+                                "--psiphon-bind", ba
+                            )
+                        },
+                        readySocks
                     )
-                )
+                ))
+                wave2.addAll(listOf(
+                    AetherRacer(
+                        "m1_rev_any", 0L,
+                        { bm, ba ->
+                            revBase + listOf(
+                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "55",
+                                "--masque-config", File(workDir, "aether-m1-rev-any.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_m1_rev_any").absolutePath,
+                                "--bind", bm,
+                                "--psiphon-reverse", "--psiphon-mode", "auto",
+                                "--psiphon-bind", ba
+                            )
+                        },
+                        readySocks
+                    ),
+                    AetherRacer(
+                        "m1_wg_gfw", 0L,
+                        { bm, _ ->
+                            revBase + listOf(
+                                "--wg", "--noize", "gfw",
+                                "--wg-config", File(workDir, "aether-m1-wg.toml").absolutePath,
+                                "--bind", bm
+                            )
+                        },
+                        readySocks
+                    ),
+                    AetherRacer(
+                        "m1_h2_direct", 0L,
+                        { bm, _ ->
+                            directBase + listOf(
+                                "--masque", "--h2", "--noize", "gfw", "--api-address", "104.18.0.6",
+                                "--startup-secs", "45",
+                                "--masque-config", File(workDir, "aether-m1-h2.toml").absolutePath,
+                                "--bind", bm
+                            )
+                        },
+                        readySocks
+                    )
+                ))
             }
             "masque2" -> {
-                val cfg = File(workDir, "aether-masque2.toml").absolutePath
-                listOf(
-                    AetherStage(
-                        base + listOf(
-                            "--masque", "--h2", "--startup-secs", "22",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_m2_in").absolutePath,
-                            "--bind", bindAux,
-                            "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                            "--psiphon-bind", bindMain
-                        ),
-                        "psiphon is ready",
-                        32_000L
+                wave1.addAll(listOf(
+                    AetherRacer(
+                        "m2_rev_de", 0L,
+                        { bm, ba ->
+                            revBase + listOf(
+                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "55",
+                                "--masque-config", File(workDir, "aether-m2-rev-de.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_m2_rev_de").absolutePath,
+                                "--bind", bm,
+                                "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                                "--psiphon-bind", ba
+                            )
+                        },
+                        readySocks
                     ),
-                    AetherStage(
-                        revBase + listOf(
-                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "45",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_m2_rev").absolutePath,
-                            "--bind", bindMain,
-                            "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                            "--psiphon-bind", bindAux
-                        ),
-                        "socks5 server listening on $bindMain",
-                        68_000L
+                    AetherRacer(
+                        "m2_rev_cdn", 1_500L,
+                        { bm, ba ->
+                            revBase + listOf(
+                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "58",
+                                "--masque-config", File(workDir, "aether-m2-rev-cdn.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_m2_rev_cdn").absolutePath,
+                                "--bind", bm,
+                                "--psiphon-reverse", "--psiphon-mode", "cdn",
+                                "--psiphon-bind", ba
+                            )
+                        },
+                        readySocks
                     ),
-                    AetherStage(
-                        revBase + listOf(
-                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "45",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_m2_rev_cdn").absolutePath,
-                            "--bind", bindMain,
-                            "--psiphon-reverse", "--psiphon-mode", "cdn",
-                            "--psiphon-bind", bindAux
-                        ),
-                        "socks5 server listening on $bindMain",
-                        68_000L
-                    ),
-                    AetherStage(
-                        base + listOf(
-                            "--masque", "--h2", "--noize", "gfw", "--startup-secs", "35",
-                            "--masque-config", cfg,
-                            "--bind", bindMain
-                        ),
-                        "socks5 server listening on $bindMain",
-                        45_000L
+                    AetherRacer(
+                        "m2_rev_any", 3_500L,
+                        { bm, ba ->
+                            revBase + listOf(
+                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "55",
+                                "--masque-config", File(workDir, "aether-m2-rev-any.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_m2_rev_any").absolutePath,
+                                "--bind", bm,
+                                "--psiphon-reverse", "--psiphon-mode", "auto",
+                                "--psiphon-bind", ba
+                            )
+                        },
+                        readySocks
                     )
-                )
+                ))
+                wave2.addAll(listOf(
+                    AetherRacer(
+                        "m2_h2_in", 0L,
+                        { bm, ba ->
+                            directBase + listOf(
+                                "--masque", "--h2", "--api-address", "104.18.0.6", "--startup-secs", "40",
+                                "--masque-config", File(workDir, "aether-m2-h2.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_m2_in").absolutePath,
+                                "--bind", ba,
+                                "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                                "--psiphon-bind", bm
+                            )
+                        },
+                        readyPs
+                    ),
+                    AetherRacer(
+                        "m2_wg_gfw", 0L,
+                        { bm, _ ->
+                            revBase + listOf(
+                                "--wg", "--noize", "gfw",
+                                "--wg-config", File(workDir, "aether-m2-wg.toml").absolutePath,
+                                "--bind", bm
+                            )
+                        },
+                        readySocks
+                    )
+                ))
             }
             "psiphon" -> {
-                val cfg = File(workDir, "aether-psiphon.toml").absolutePath
                 val regArgs = if (region.isNotEmpty()) listOf("--psiphon-region", region) else emptyList()
                 val cdnRegArgs = if (region in setOf("ES", "JP", "SE")) listOf("--psiphon-region", region) else emptyList()
                 val dirSuffix = if (region.isNotEmpty()) region.lowercase() else "auto"
@@ -391,168 +481,249 @@ class HidiRayVpnService : VpnService() {
                     "--perf", "low",
                     "--psiphon-only"
                 )
-                listOf(
-                    AetherStage(
-                        pBase + listOf("--psiphon-mode", "auto") + regArgs + listOf(
-                            "--psiphon-dir", File(workDir, "ps_only_$dirSuffix").absolutePath,
-                            "--bind", bindMain
-                        ),
-                        "psiphon is ready",
-                        45_000L
+                wave1.addAll(listOf(
+                    AetherRacer(
+                        "ps_auto", 0L,
+                        { bm, _ ->
+                            pBase + listOf("--psiphon-mode", "auto") + regArgs + listOf(
+                                "--psiphon-dir", File(workDir, "ps_only_$dirSuffix").absolutePath,
+                                "--bind", bm
+                            )
+                        },
+                        readyPs
                     ),
-                    AetherStage(
-                        pBase + listOf("--psiphon-mode", "cdn") + cdnRegArgs + listOf(
-                            "--psiphon-dir", File(workDir, "ps_only_cdn").absolutePath,
-                            "--bind", bindMain
-                        ),
-                        "psiphon is ready",
-                        45_000L
-                    ),
-                    AetherStage(
-                        base + listOf(
-                            "--masque", "--h2", "--startup-secs", "35",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_h2_$dirSuffix").absolutePath,
-                            "--bind", bindAux,
-                            "--psiphon", "--psiphon-mode", "auto"
-                        ) + regArgs + listOf("--psiphon-bind", bindMain),
-                        "psiphon is ready",
-                        60_000L
+                    AetherRacer(
+                        "ps_cdn", 3_000L,
+                        { bm, _ ->
+                            pBase + listOf("--psiphon-mode", "cdn") + cdnRegArgs + listOf(
+                                "--psiphon-dir", File(workDir, "ps_only_cdn").absolutePath,
+                                "--bind", bm
+                            )
+                        },
+                        readyPs
                     )
-                )
+                ))
+                wave2.addAll(listOf(
+                    AetherRacer(
+                        "ps_h2", 0L,
+                        { bm, ba ->
+                            directBase + listOf(
+                                "--masque", "--h2", "--api-address", "104.18.0.6", "--startup-secs", "40",
+                                "--masque-config", File(workDir, "aether-ps-h2.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_h2_$dirSuffix").absolutePath,
+                                "--bind", ba,
+                                "--psiphon", "--psiphon-mode", "auto"
+                            ) + regArgs + listOf("--psiphon-bind", bm)
+                        },
+                        readyPs
+                    ),
+                    AetherRacer(
+                        "ps_wg", 0L,
+                        { bm, ba ->
+                            revBase + listOf(
+                                "--wg", "--noize", "gfw",
+                                "--wg-config", File(workDir, "aether-ps-wg.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_wg_$dirSuffix").absolutePath,
+                                "--bind", ba,
+                                "--psiphon", "--psiphon-mode", "auto"
+                            ) + regArgs + listOf("--psiphon-bind", bm)
+                        },
+                        readyPs
+                    )
+                ))
             }
             else -> {
-                val cfg = File(workDir, "aether-gool.toml").absolutePath
-                listOf(
-                    AetherStage(
-                        base + listOf(
-                            "--gool", "--h3", "--opener", "auto", "--startup-secs", "16",
-                            "--masque-config", cfg,
-                            "--bind", bindMain
-                        ),
-                        "socks5 server listening on $bindMain",
-                        22_000L
+                wave1.addAll(listOf(
+                    AetherRacer(
+                        "g_rev_auto", 0L,
+                        { bm, ba ->
+                            revBase + listOf(
+                                "--gool", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "58",
+                                "--masque-config", File(workDir, "aether-gool-rev.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_gool_rev").absolutePath,
+                                "--bind", bm,
+                                "--psiphon-reverse", "--psiphon-mode", "auto",
+                                "--psiphon-bind", ba
+                            )
+                        },
+                        readySocks
                     ),
-                    AetherStage(
-                        base + listOf(
-                            "--gool", "--h2", "--startup-secs", "24",
-                            "--masque-config", cfg,
-                            "--bind", bindMain
-                        ),
-                        "socks5 server listening on $bindMain",
-                        32_000L
+                    AetherRacer(
+                        "g_rev_cdn", 2_000L,
+                        { bm, ba ->
+                            revBase + listOf(
+                                "--gool", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "62",
+                                "--masque-config", File(workDir, "aether-gool-cdn.toml").absolutePath,
+                                "--psiphon-dir", File(workDir, "ps_gool_cdn").absolutePath,
+                                "--bind", bm,
+                                "--psiphon-reverse", "--psiphon-mode", "cdn",
+                                "--psiphon-bind", ba
+                            )
+                        },
+                        readySocks
                     ),
-                    AetherStage(
-                        revBase + listOf(
-                            "--gool", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "48",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_gool_rev").absolutePath,
-                            "--bind", bindMain,
-                            "--psiphon-reverse", "--psiphon-mode", "auto",
-                            "--psiphon-bind", bindAux
-                        ),
-                        "socks5 server listening on $bindMain",
-                        75_000L
-                    ),
-                    AetherStage(
-                        revBase + listOf(
-                            "--gool", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "48",
-                            "--masque-config", cfg,
-                            "--psiphon-dir", File(workDir, "ps_gool_rev_cdn").absolutePath,
-                            "--bind", bindMain,
-                            "--psiphon-reverse", "--psiphon-mode", "cdn",
-                            "--psiphon-bind", bindAux
-                        ),
-                        "socks5 server listening on $bindMain",
-                        75_000L
-                    ),
-                    AetherStage(
-                        base + listOf(
-                            "--mim", "--h2", "--startup-secs", "30",
-                            "--masque-config", cfg,
-                            "--bind", bindMain
-                        ),
-                        "socks5 server listening on $bindMain",
-                        40_000L
+                    AetherRacer(
+                        "g_h3_direct", 0L,
+                        { bm, _ ->
+                            directBase + listOf(
+                                "--gool", "--h3", "--opener", "auto", "--quick-reconnect",
+                                "--api-address", "104.18.0.6", "--startup-secs", "28",
+                                "--masque-config", File(workDir, "aether-gool-h3.toml").absolutePath,
+                                "--bind", bm
+                            )
+                        },
+                        readySocks
                     )
-                )
+                ))
+                wave2.addAll(listOf(
+                    AetherRacer(
+                        "g_h2_direct", 0L,
+                        { bm, _ ->
+                            directBase + listOf(
+                                "--gool", "--h2", "--api-address", "104.18.0.6", "--startup-secs", "40",
+                                "--masque-config", File(workDir, "aether-gool-h2.toml").absolutePath,
+                                "--bind", bm
+                            )
+                        },
+                        readySocks
+                    ),
+                    AetherRacer(
+                        "g_wg_gfw", 0L,
+                        { bm, _ ->
+                            revBase + listOf(
+                                "--wg", "--noize", "gfw",
+                                "--wg-config", File(workDir, "aether-gool-wg.toml").absolutePath,
+                                "--bind", bm
+                            )
+                        },
+                        readySocks
+                    ),
+                    AetherRacer(
+                        "g_mim_h2", 0L,
+                        { bm, _ ->
+                            directBase + listOf(
+                                "--mim", "--h2", "--api-address", "104.18.0.6", "--startup-secs", "45",
+                                "--masque-config", File(workDir, "aether-gool-mim.toml").absolutePath,
+                                "--bind", bm
+                            )
+                        },
+                        readySocks
+                    )
+                ))
             }
         }
 
-        var connectedProc: Process? = null
-        var connectedDrain: Job? = null
+        if (lastWinner.isNotEmpty()) {
+            val idx1 = wave1.indexOfFirst { it.id == lastWinner }
+            if (idx1 >= 0) {
+                wave1[idx1] = wave1[idx1].copy(delayMs = 0L)
+            } else {
+                val idx2 = wave2.indexOfFirst { it.id == lastWinner }
+                if (idx2 >= 0) {
+                    wave1.add(0, wave2[idx2].copy(delayMs = 0L))
+                }
+            }
+        }
 
-        for (st in stages) {
+        fun raceWave(racers: List<AetherRacer>, waveTimeoutMs: Long): Triple<Process, Job?, Int>? {
+            if (racers.isEmpty()) return null
+            val ports = pickFreePorts(10860, racers.size * 2)
+            val slots = racers.mapIndexed { i, r -> ActiveSlot(r, ports[i * 2], ports[i * 2 + 1]) }
+            val t0 = System.currentTimeMillis()
+            val deadline = t0 + waveTimeoutMs
+
+            fun cleanupAll(except: ActiveSlot? = null) {
+                for (s in slots) {
+                    if (s === except) continue
+                    s.drainJob?.cancel()
+                    s.proc?.let { p ->
+                        connectingProcs.remove(p)
+                        scope.launch { destroyProcessTree(p) }
+                    }
+                }
+            }
+
+            while (System.currentTimeMillis() < deadline) {
+                if (cancelFlag.get()) {
+                    cleanupAll()
+                    throw IllegalStateException(if (en) "Connection cancelled" else "اتصال لغو شد")
+                }
+                val elapsed = System.currentTimeMillis() - t0
+                for (s in slots) {
+                    if (!s.started && elapsed >= s.racer.delayMs) {
+                        s.started = true
+                        val bm = "127.0.0.1:${s.port}"
+                        val ba = "127.0.0.1:${s.auxPort}"
+                        val rawArgs = s.racer.argsFn(bm, ba)
+                        val usesPs = rawArgs.any {
+                            it == "--psiphon" || it == "--psiphon-reverse" || it == "--psiphon-only" || it == "--handshake-via"
+                        }
+                        val fullArgs = buildList {
+                            addAll(rawArgs)
+                            if (usesPs && serversTxt != null && serversTxt.exists()) {
+                                add("--psiphon-server-entries")
+                                add(serversTxt.absolutePath)
+                            }
+                            if (usesPs && overlayJson != null && overlayJson.exists()) {
+                                add("--psiphon-config")
+                                add(overlayJson.absolutePath)
+                            }
+                        }
+                        try {
+                            val p = buildProc(fullArgs).start()
+                            s.proc = p
+                            connectingProcs.add(p)
+                            val needle = s.racer.readyFn(bm).lowercase()
+                            s.drainJob = scope.launch {
+                                try {
+                                    p.inputStream.bufferedReader().useLines { lines ->
+                                        lines.forEach { ln ->
+                                            if (ln.lowercase().contains(needle)) {
+                                                s.readyFlag.set(true)
+                                            }
+                                        }
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                        } catch (_: Exception) {}
+                    }
+                }
+
+                for (s in slots) {
+                    val p = s.proc ?: continue
+                    if (isProcessRunning(p) && s.readyFlag.get()) {
+                        try {
+                            Socket().use { sock -> sock.connect(InetSocketAddress("127.0.0.1", s.port), 250) }
+                            connectingProcs.remove(p)
+                            cleanupAll(except = s)
+                            saveLastWinner(workDir, cacheKey, s.racer.id)
+                            return Triple(p, s.drainJob, s.port)
+                        } catch (_: Exception) {}
+                    }
+                }
+
+                if (slots.all { it.started } && slots.all { it.proc == null || !isProcessRunning(it.proc!!) }) {
+                    cleanupAll()
+                    return null
+                }
+                Thread.sleep(160)
+            }
+
+            cleanupAll()
+            return null
+        }
+
+        val win = raceWave(wave1, 65_000L) ?: raceWave(wave2, 50_000L)
+        if (win == null || cancelFlag.get()) {
             if (cancelFlag.get()) {
                 throw IllegalStateException(if (en) "Connection cancelled" else "اتصال لغو شد")
             }
-            val usesPsiphon = st.args.any {
-                it == "--psiphon" || it == "--psiphon-reverse" || it == "--psiphon-only" || it == "--handshake-via"
-            }
-            val fullArgs = buildList {
-                addAll(st.args)
-                if (usesPsiphon && serversTxt != null && serversTxt.exists()) {
-                    add("--psiphon-server-entries")
-                    add(serversTxt.absolutePath)
-                }
-                if (usesPsiphon && overlayJson != null && overlayJson.exists()) {
-                    add("--psiphon-config")
-                    add(overlayJson.absolutePath)
-                }
-            }
-            val proc = buildProc(fullArgs).start()
-            connectingProc = proc
-            val readyFlag = AtomicBoolean(false)
-            val needle = st.readySubstr.lowercase()
-            val drainJob = scope.launch {
-                try {
-                    proc.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach { ln ->
-                            if (ln.lowercase().contains(needle)) {
-                                readyFlag.set(true)
-                            }
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-
-            val deadline = System.currentTimeMillis() + st.timeoutMs
-            var ok = false
-            while (System.currentTimeMillis() < deadline) {
-                if (cancelFlag.get()) break
-                if (!isProcessRunning(proc)) break
-                if (readyFlag.get()) {
-                    try {
-                        Socket().use { s -> s.connect(InetSocketAddress("127.0.0.1", socksPort), 250) }
-                        ok = true
-                        break
-                    } catch (_: Exception) {}
-                }
-                Thread.sleep(180)
-            }
-
-            if (ok && !cancelFlag.get()) {
-                connectedProc = proc
-                connectedDrain = drainJob
-                connectingProc = null
-                break
-            } else {
-                connectingProc = null
-                drainJob.cancel()
-                destroyProcessTree(proc)
-                if (cancelFlag.get()) {
-                    throw IllegalStateException(if (en) "Connection cancelled" else "اتصال لغو شد")
-                }
-                Thread.sleep(200)
-            }
-        }
-
-        if (connectedProc == null) {
             throw IllegalStateException(
                 if (en) "$label could not connect on this network" else "اتصال $label روی این اینترنت برقرار نشد"
             )
         }
 
+        val (connectedProc, connectedDrain, winPort) = win
         helperProcess = connectedProc
         helperDrainJob = connectedDrain
 
@@ -561,7 +732,7 @@ class HidiRayVpnService : VpnService() {
             .put("name", label)
             .put("protocol", "socks")
             .put("address", "127.0.0.1")
-            .put("port", socksPort)
+            .put("port", winPort)
             .put("uuid", "")
             .put("password", "")
             .put("network", "tcp")
@@ -629,7 +800,7 @@ class HidiRayVpnService : VpnService() {
 
             val builder = Builder()
                 .setSession("HidiRay")
-                .setMtu(1400)
+                .setMtu(if (builtinMode.isNotBlank()) 1280 else 1400)
                 .addAddress("172.19.0.1", 30)
                 .addRoute("0.0.0.0", 0)
                 .addDnsServer("1.1.1.1")
@@ -729,8 +900,11 @@ class HidiRayVpnService : VpnService() {
         activeCore = null
         try { coreController?.stopLoop() } catch (_: Exception) {}
         coreController = null
-        destroyProcessTree(connectingProc)
-        connectingProc = null
+        val activeRacers = connectingProcs.toList()
+        connectingProcs.clear()
+        for (p in activeRacers) {
+            destroyProcessTree(p)
+        }
         destroyProcessTree(helperProcess)
         helperProcess = null
         try { tunInterface?.close() } catch (_: Exception) {}

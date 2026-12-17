@@ -961,6 +961,8 @@ def build_singbox_config(
         mtu_val = int(settings.get("tun_mtu") or 1400)
         if mtu_val > 4000:
             mtu_val = 1400  # Avoid fragmentation drops on Windows/Iran LTE & PPPoE ISPs
+        if cfg.get("builtin_mode") and mtu_val > 1280:
+            mtu_val = 1280  # Prevent double-encapsulated packet blackholes on Asiatech/TCI ADSL PPPoE
         exclude_addrs = [
             "127.0.0.0/8",
             "10.0.0.0/8",
@@ -968,7 +970,13 @@ def build_singbox_config(
             "192.168.0.0/16",
         ]
         if cfg.get("builtin_mode"):
-            exclude_addrs.extend(["162.159.192.0/21", "162.159.137.105/32", "162.159.138.105/32"])
+            exclude_addrs.extend([
+                "162.159.192.0/21",
+                "188.114.96.0/22",
+                "162.159.137.105/32",
+                "162.159.138.105/32",
+                "104.18.0.6/32",
+            ])
         inbounds.append({
             "type": "tun",
             "tag": "tun-in",

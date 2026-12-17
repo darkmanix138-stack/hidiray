@@ -11,8 +11,8 @@ android {
         applicationId = "com.hidiray.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 250
-        versionName = "2.5.0"
+        versionCode = 251
+        versionName = "2.5.1"
     }
 
     signingConfigs {
