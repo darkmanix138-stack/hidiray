@@ -27,10 +27,10 @@
 
   const S = {
     view: "home",
-    version: "2.4.1",
+    version: "2.5.0",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "2.4.1", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "2.5.0", download_url: "", release_url: "" },
     updateDl: { status: "idle", percent: 0, downloaded_bytes: 0, total_bytes: 0, speed_bps: 0, version: "", error: "" },
     healthBusy: false,
     healthInfo: null,
@@ -693,6 +693,13 @@
       };
     }
 
+    document.querySelectorAll("#popBottomDock .pop-dock-btn").forEach((btn) => {
+      btn.onclick = () => {
+        const v = btn.getAttribute("data-dock");
+        if (v) switchView(v);
+      };
+    });
+
     // Global Keyboard Shortcuts (v2rayN power-user feel!)
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -724,6 +731,7 @@
       home: "navHome",
       subscriptions: "navSubs",
       configs: "navConfigs",
+      speedtest: "navSpeedShort",
       bypass: "navBypass",
       routing: "navRouting",
       cores: "navCores",
@@ -741,6 +749,11 @@
     document.querySelectorAll("#topbarQuickNav .qnav-btn").forEach((b) => {
       b.classList.toggle("active", b.getAttribute("data-qview") === view);
     });
+    document.querySelectorAll("#popBottomDock .pop-dock-btn").forEach((b) => {
+      const dv = b.getAttribute("data-dock");
+      const match = dv === view || (dv === "configs" && view === "subscriptions");
+      b.classList.toggle("active", match);
+    });
     updatePageTitle();
     renderCurrentView();
   }
@@ -750,6 +763,7 @@
       case "home": renderHome(); break;
       case "subscriptions": renderSubscriptions(); break;
       case "configs": renderConfigs(); break;
+      case "speedtest": renderSpeedTestView(); break;
       case "bypass": renderBypass(); break;
       case "routing": renderRouting(); break;
       case "cores": renderCores(); break;
@@ -757,6 +771,41 @@
       case "settings": renderSettings(); break;
     }
     window.hydrateIcons(document.getElementById("viewContainer"));
+  }
+
+  function renderSpeedTestView() {
+    const el = document.getElementById("viewContainer");
+    const isConn = S.state.status === "connected";
+    el.innerHTML = `
+      <div style="max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:14px">
+        <div class="pop-alert-strip">
+          <div class="pop-alert-head">
+            <span class="pop-alert-title"><span class="pop-rose-icon">🩺</span><span>${window.t("healthCheckBtn")}</span></span>
+            <button type="button" class="pop-rose-btn" id="btnStHealth" ${S.healthBusy ? "disabled" : ""}>${S.healthBusy ? window.t("healthTesting") : window.t("healthCheckBtn")}</button>
+          </div>
+          ${S.healthInfo && S.healthInfo.via_proxy ? `
+            <div class="health-result-strip ${S.healthInfo.healthy ? "" : "bad"}">
+              <span>${S.healthInfo.healthy ? "✅ " + window.t("healthOk") : "❌ " + window.t("healthBad")}</span>
+              <span class="ltr">${S.healthInfo.ping_ms > 0 ? S.healthInfo.ping_ms + " ms" : "—"}${S.healthInfo.country_code ? " • " + S.healthInfo.country_code : ""}${S.healthInfo.ip ? " • " + window.FMT.esc(S.healthInfo.ip) : ""}</span>
+            </div>` : ""}
+        </div>
+        ${renderSpeedTestCardHtml()}
+        <div class="pop-throughput-card">
+          <div class="pop-tp-head">
+            <span>${window.t("liveThroughputTitle")}</span>
+            <div class="pop-tp-legend">
+              <span style="color:var(--pop-down)">● ↓ ${window.t("downLabel")}</span>
+              <span style="color:var(--pop-up)">● ↑ ${window.t("upLabel")}</span>
+            </div>
+          </div>
+          <canvas id="trafficCanvas"></canvas>
+        </div>
+      </div>
+    `;
+    S.chart.attach(document.getElementById("trafficCanvas"));
+    bindSpeedTestButton();
+    const bH = document.getElementById("btnStHealth");
+    if (bH) bH.onclick = () => runHealthCheck();
   }
 
   /* ------------------------------------------------------------------
@@ -991,7 +1040,7 @@
   }
 
   function updateSpeedTestDOM() {
-    if (S.view !== "home") return;
+    if (S.view !== "home" && S.view !== "speedtest") return;
     const card = document.getElementById("speedtestCard");
     if (!card) return;
     card.outerHTML = renderSpeedTestCardHtml();
@@ -1054,14 +1103,14 @@
       : (S.settings.selected_builtin_mode || "");
     const curPsReg = String(S.settings.psiphon_region || "").toUpperCase();
     const curPsObj = S.psiphonRegions.find((r) => r.code === curPsReg) || S.psiphonRegions[0];
-    const psRegLabel = curPsObj ? `${curPsObj.flag} ${window.currentLang === "fa" ? curPsObj.name_fa : curPsObj.name_en}` : "⚡ Auto";
-    const psRegShort = curPsReg ? `${curPsObj.flag} ${curPsReg}` : (window.currentLang === "fa" ? "⚡ خودکار" : "⚡ Auto");
+    const psRegName = curPsObj ? (window.currentLang === "fa" ? curPsObj.name_fa : curPsObj.name_en) : "Auto";
+    const psRegShort = curPsReg ? `${curPsReg} • Auto` : (window.currentLang === "fa" ? "⚡ خودکار" : "⚡ Auto");
     const builtinNames = { masque1: "MASQUE 1", masque2: "MASQUE 2", gool: "Gool", psiphon: curPsReg ? `Psiphon • ${curPsReg}` : "Psiphon" };
     const builtinSubs = {
-      masque1: "🇩🇪 DE • HTTP/3 + HTTP/2 • FREE",
-      masque2: "🇩🇪 DE • HTTP/2 Anti-DPI • FREE",
-      gool: "WARP-in-MASQUE • FREE",
-      psiphon: `${psRegLabel} • Psiphon • FREE`,
+      masque1: "DE • HTTP/3 + HTTP/2 • FREE",
+      masque2: "DE • HTTP/2 Anti-DPI • FREE",
+      gool: "WARP + MASQUE • FREE",
+      psiphon: `${psRegName} • Psiphon • FREE`,
     };
     const renderBp = (k) => {
       const v = S.builtinPings ? S.builtinPings[k] : undefined;
@@ -1101,59 +1150,197 @@
       ? window.t("checking")
       : S.ipInfo && S.ipInfo.ok
       ? `${S.ipInfo.ip}`
+      : window.t("checkIp");
+
+    // Resolve active country code + human country name for tactical map & Selected Location card
+    const activeCc = (
+      (isConn && S.ipInfo && S.ipInfo.ok && S.ipInfo.country_code) ||
+      (activeBuiltin === "masque1" || activeBuiltin === "masque2" ? "DE" : "") ||
+      (activeBuiltin === "gool" ? "NL" : "") ||
+      (activeBuiltin === "psiphon" ? (curPsReg || "DE") : "") ||
+      (selectedCfg && selectedCfg.country_code) ||
+      "DE"
+    ).toUpperCase();
+
+    const ccRegionObj = S.psiphonRegions.find((r) => r.code === activeCc);
+    const activeCountryName = (isConn && S.ipInfo && S.ipInfo.ok && S.ipInfo.country)
+      ? S.ipInfo.country
+      : ccRegionObj
+      ? (window.currentLang === "fa" ? ccRegionObj.name_fa : ccRegionObj.name_en)
+      : activeCc;
+
+    const statusPillCls = isConn ? "connected" : isBusy ? "connecting" : st === "error" ? "error" : "";
+    const statusPillTxt = isConn
+      ? window.t("vpnActiveBadge")
+      : isBusy
+      ? window.t("vpnConnectingBadge")
+      : window.t("vpnOfflineBadge");
+    const heroHeading = isConn
+      ? window.t("protectedTitle")
+      : isBusy
+      ? window.t("connecting")
+      : window.t("notProtectedTitle");
+    const orbActionLbl = isConn
+      ? window.t("btnDisconnectCap")
+      : isBusy
+      ? window.t("connecting")
+      : window.t("btnConnectCap");
+
+    const locTitle = activeBuiltin
+      ? `${activeCountryName} • ${builtinNames[activeBuiltin] || activeBuiltin}`
+      : autoMode && activeSubId
+      ? `${window.t("autoFastestShort")} • ${selectedCfg ? window.Flags.stripFlagEmoji(selectedCfg.name) : ""}`
+      : selectedCfg
+      ? window.Flags.stripFlagEmoji(selectedCfg.name)
+      : window.t("noServerSelected");
+    const locSub = activeBuiltin
+      ? (builtinSubs[activeBuiltin] || "FREE")
+      : selectedCfg
+      ? `${selectedCfg.protocol.toUpperCase()} • ${selectedCfg.address}:${selectedCfg.port}`
       : "—";
-    const ipMeta = S.ipLoading
-      ? "..."
-      : S.ipInfo && S.ipInfo.ok
-      ? `${S.ipInfo.country} ${S.ipInfo.city ? "• " + S.ipInfo.city : ""} ${S.ipInfo.isp ? "• " + S.ipInfo.isp : ""}`
-      : window.t("ipUnknown");
+
+    const locRightMetric = S.activePingMs !== null && S.activePingMs > 0
+      ? `${S.activePingMs} ms`
+      : (!activeBuiltin && selectedCfg && selectedCfg.tcp_ping > 0)
+      ? `${selectedCfg.tcp_ping} ms`
+      : (activeBuiltin && S.builtinPings && S.builtinPings[activeBuiltin] > 0)
+      ? `${S.builtinPings[activeBuiltin]} ms`
+      : window.t("statusReady");
+
+    // Stylized tactical vector map (Europe/Scandinavia/Middle East) with glowing active region & live arc
+    const mapPins = {
+      FI: [286, 62], SE: [248, 76], NO: [218, 72], DE: [206, 152], NL: [176, 144],
+      GB: [132, 136], FR: [158, 184], ES: [118, 224], IT: [218, 208], CH: [194, 184],
+      AT: [232, 178], PL: [256, 146], CZ: [234, 160], DK: [204, 114], BE: [172, 158],
+      IE: [106, 134], RO: [288, 194], RS: [262, 198], LT: [274, 120],
+      US: [72, 162], CA: [78, 110], JP: [368, 164], SG: [358, 232], IN: [340, 210],
+      AU: [366, 244], BR: [96, 236],
+    };
+    const [destX, destY] = mapPins[activeCc] || [206, 152];
+    const origX = 336, origY = 216;
+    const midX = Math.round((origX + destX) / 2);
+    const midY = Math.max(24, Math.min(origY, destY) - 46);
+    const arcColor = isConn ? "#2dd4a8" : "#64748b";
+    const mapSvg = `
+      <svg viewBox="0 0 420 270" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <radialGradient id="popMapGlow" cx="50%" cy="46%" r="58%">
+            <stop offset="0%" stop-color="${isConn ? "rgba(45,212,168,0.22)" : "rgba(59,130,246,0.10)"}"/>
+            <stop offset="100%" stop-color="rgba(0,0,0,0)"/>
+          </radialGradient>
+        </defs>
+        <rect width="420" height="270" fill="url(#popMapGlow)"/>
+        <!-- Stylized Europe, UK, Scandinavia & Middle East tactical landmasses -->
+        <g fill="rgba(255,255,255,0.035)" stroke="rgba(148,163,184,0.16)" stroke-width="0.9">
+          <!-- UK & Ireland -->
+          <path d="M116 118 L138 112 L146 138 L136 154 L118 152 L114 134 Z"/>
+          <path d="M98 128 L112 126 L112 144 L98 146 Z"/>
+          <!-- Iberia & France -->
+          <path d="M92 204 L138 202 L144 236 L104 242 L88 224 Z"/>
+          <path d="M132 162 L176 156 L186 196 L144 204 L126 184 Z"/>
+          <!-- Central Europe (Germany, NL, CH, PL, AT, IT) -->
+          <path d="M174 132 L226 128 L236 168 L184 174 L168 152 Z"/>
+          <path d="M228 126 L282 124 L288 164 L236 168 Z"/>
+          <path d="M188 176 L236 172 L254 226 L224 236 L204 200 Z"/>
+          <path d="M238 170 L306 168 L314 212 L256 216 Z"/>
+          <!-- Scandinavia (Norway, Sweden, Finland highlighted like PopVPN!) -->
+          <path d="M196 96 L228 42 L256 46 L246 108 L212 114 Z"/>
+          <path d="M254 44 L296 36 L316 86 L286 106 L256 96 Z" fill="${isConn ? "rgba(45,212,168,0.12)" : "rgba(255,255,255,0.045)"}" stroke="${isConn ? "rgba(45,212,168,0.45)" : "rgba(148,163,184,0.22)"}" stroke-width="1.1"/>
+          <!-- Eastern Europe & Iran / Middle East -->
+          <path d="M292 108 L382 104 L394 184 L310 184 Z"/>
+          <path d="M306 192 L378 190 L388 248 L316 248 Z"/>
+        </g>
+        <!-- Subtle Tactical Grid & City Nodes -->
+        <g fill="rgba(148,163,184,0.34)">
+          <circle cx="132" cy="136" r="1.6"/><circle cx="158" cy="184" r="1.6"/><circle cx="176" cy="144" r="1.6"/>
+          <circle cx="206" cy="152" r="1.8"/><circle cx="256" cy="146" r="1.6"/><circle cx="218" cy="208" r="1.6"/>
+          <circle cx="248" cy="76" r="1.6"/><circle cx="286" cy="62" r="1.8"/><circle cx="288" cy="194" r="1.5"/>
+        </g>
+        <!-- Glowing Trajectory Arc from Origin to Destination -->
+        <path d="M ${origX} ${origY} Q ${midX} ${midY} ${destX} ${destY}" fill="none" stroke="${arcColor}" stroke-width="${isConn ? "2" : "1.2"}" opacity="${isConn ? "0.85" : "0.35"}" class="${isConn ? "pop-map-arc" : ""}"/>
+        <!-- Origin & Destination Beacons -->
+        <circle cx="${origX}" cy="${origY}" r="3.2" fill="#38bdf8" opacity="0.75"/>
+        <circle cx="${destX}" cy="${destY}" r="9" fill="none" stroke="${arcColor}" stroke-width="1.4" class="${isConn ? "pop-map-pulse" : ""}" opacity="${isConn ? "0.85" : "0.25"}"/>
+        <circle cx="${destX}" cy="${destY}" r="4" fill="${arcColor}"/>
+      </svg>`;
 
     el.innerHTML = `
-      <div class="home-grid">
+      <div class="pop-home-layout">
         ${!anyCore ? `
-          <div class="banner-warn">
+          <div class="banner-warn" style="grid-column:1 / -1">
             <span>⚠️ ${window.t("coreMissingBanner")}</span>
             <button class="btn btn-primary btn-sm" id="btnBannerCores">${window.t("goToCores")}</button>
           </div>` : ""}
 
         ${needAdmin ? `
-          <div class="banner-warn">
+          <div class="banner-warn" style="grid-column:1 / -1">
             <span>🛡️ ${window.t("tunAdminWarn")}</span>
             <button class="btn btn-secondary btn-sm" id="btnRelaunchAdmin">${window.t("relaunchAdmin")}</button>
           </div>` : ""}
 
         ${S.settings.proxy_mode === "pac" ? `
-          <div class="pac-info-banner">
+          <div class="pac-info-banner" style="grid-column:1 / -1">
             <span>🇮🇷 ${window.t("pacActiveBanner")}</span>
           </div>` : ""}
 
-        <!-- Left Hero Card (Hiddify Power Button + Free Built-in Modes + Source Switcher) -->
-        <section class="card hero-card ${isConn ? "is-connected" : ""}">
-          <!-- Free Configless Modes (MASQUE 1, MASQUE 2, Gool, Psiphon) -->
-          <div class="free-modes-bar">
-            <div class="free-modes-head">
-              <span>⚡ ${window.t("freeConnectTitle")}</span>
-              <div style="display:flex;align-items:center;gap:6px">
-                <button type="button" class="btn btn-secondary btn-xs" id="btnFreeHealth" ${S.healthBusy ? "disabled" : ""}>
-                  🩺 ${S.healthBusy ? window.t("healthTesting") : window.t("healthCheckBtn")}
-                </button>
-                <span class="free-pill-tag">${window.t("freeBadge")}</span>
+        <!-- PRIMARY COLUMN: PopVPN Tactical Shield Hero + Free Modes + Selected Location + Live Throughput -->
+        <div class="pop-main-col">
+          <section class="pop-hero-card ${isConn ? "is-connected" : ""}">
+            <div class="pop-map-bg">${mapSvg}</div>
+            <div class="pop-hero-inner">
+              <div class="pop-status-pill ${statusPillCls}">
+                <span class="pop-status-dot"></span>
+                <span>${statusPillTxt}</span>
               </div>
+              <div class="pop-title">${heroHeading}</div>
+              <div class="pop-meta-row">
+                <span class="pop-timer" id="heroTimer">${isConn ? window.FMT.duration(S.state.uptime) : "00:00:00"}</span>
+                <span style="opacity:.45">•</span>
+                <button type="button" class="pop-ip-pill" id="btnCheckIp" ${S.ipLoading ? "disabled" : ""} title="${window.t("checkIp")}">
+                  <span>${window.FMT.esc(ipText)}</span>
+                </button>
+              </div>
+              <div class="pop-via">
+                ${isConn ? `${window.t("protectedVia")} ${window.FMT.esc(activeCountryName)}` : window.FMT.esc(locTitle)}
+              </div>
+
+              <div class="pop-orb-wrap">
+                <div class="pop-orb-halo"></div>
+                <div class="pop-orb-ring"></div>
+                <button class="pop-orb-btn ${st}" id="btnPower" aria-label="${powerLabel}">
+                  ${window.ICONS.power}
+                  <span class="pop-orb-lbl">${orbActionLbl}</span>
+                </button>
+              </div>
+              ${S.state.last_error && st === "error" ? `<div style="margin-top:4px;font-size:11.5px;color:var(--danger);text-align:center;max-width:300px;background:rgba(244,63,94,.12);padding:6px 10px;border-radius:10px">${window.FMT.esc(window.FMT.translateError(S.state.last_error))}</div>` : ""}
+            </div>
+          </section>
+
+          <!-- Compact Free No-Config Strip (MASQUE 1, MASQUE 2, Gool, Psiphon + 26 Locations + Crimson Health Pill) -->
+          <div class="pop-alert-strip">
+            <div class="pop-alert-head">
+              <span class="pop-alert-title">
+                <span class="pop-rose-icon">⚡</span>
+                <span>${window.t("freeConnectTitle")}</span>
+              </span>
+              <button type="button" class="pop-rose-btn" id="btnFreeHealth" ${S.healthBusy ? "disabled" : ""}>
+                ${S.healthBusy ? window.t("healthTesting") : window.t("healthCheckBtn")}
+              </button>
             </div>
             <div class="free-modes-grid">
               <button type="button" class="free-mode-btn ${activeBuiltin === "masque1" ? "active" : ""}" data-builtin-mode="masque1">
                 <span class="free-mode-name">MASQUE 1</span>
-                <span class="free-mode-sub">🇩🇪 DE • QUIC</span>
+                <span class="free-mode-sub">DE • QUIC</span>
                 ${renderBp("masque1")}
               </button>
               <button type="button" class="free-mode-btn ${activeBuiltin === "masque2" ? "active" : ""}" data-builtin-mode="masque2">
                 <span class="free-mode-name">MASQUE 2</span>
-                <span class="free-mode-sub">🇩🇪 DE • TCP</span>
+                <span class="free-mode-sub">DE • TCP</span>
                 ${renderBp("masque2")}
               </button>
               <button type="button" class="free-mode-btn ${activeBuiltin === "gool" ? "active" : ""}" data-builtin-mode="gool">
                 <span class="free-mode-name">Gool</span>
-                <span class="free-mode-sub">WARP-in-MASQUE</span>
+                <span class="free-mode-sub">WARP + H2</span>
                 ${renderBp("gool")}
               </button>
               <button type="button" class="free-mode-btn ${activeBuiltin === "psiphon" ? "active" : ""}" data-builtin-mode="psiphon">
@@ -1165,7 +1352,7 @@
             <div class="psiphon-loc-row">
               <span class="psiphon-loc-label">🌍 ${window.t("psiphonLocationLabel")}</span>
               <select id="selPsiphonRegion" class="psiphon-loc-select">
-                ${S.psiphonRegions.map((r) => `<option value="${r.code}" ${r.code === curPsReg ? "selected" : ""}>${r.flag} ${window.FMT.esc(window.currentLang === "fa" ? r.name_fa : r.name_en)}${r.code ? " • " + r.code : ""}</option>`).join("")}
+                ${S.psiphonRegions.map((r) => `<option value="${r.code}" ${r.code === curPsReg ? "selected" : ""}>${r.code ? r.code + " • " : "⚡ "}${window.FMT.esc(window.currentLang === "fa" ? r.name_fa : r.name_en)}</option>`).join("")}
               </select>
             </div>
             ${S.healthInfo && S.healthInfo.via_proxy ? `
@@ -1176,123 +1363,78 @@
             ` : ""}
           </div>
 
-          <div class="source-selector-row">
-            <div class="source-tabs">${sourceChips}</div>
-            ${activeSubId ? `
-              <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--text-secondary);cursor:pointer">
-                <span>${window.t("autoFastestShort")}</span>
-                <label class="switch">
-                  <input type="checkbox" id="chkHomeAuto" ${autoMode ? "checked" : ""} />
-                  <span class="switch-slider"></span>
-                </label>
-              </label>` : ""}
-          </div>
-
-          <!-- Power Connect Button + Multi-Layer Energy Shield + External IP -->
-          <div class="hero-connect-row">
-            <div class="power-wrap" style="margin:4px 0">
-              <div class="power-stage ${isConn ? "is-connected" : ""}">
-                <div class="power-fx" aria-hidden="true">
-                  <div class="fx-wave w1"></div>
-                  <div class="fx-wave w2"></div>
-                  <div class="fx-ring-outer"></div>
-                  <div class="fx-ring-inner"></div>
-                  <div class="fx-orbit-track">
-                    <span class="fx-spark s1"></span>
-                    <span class="fx-spark s2"></span>
-                  </div>
-                </div>
-                <button class="power-btn ${st}" id="btnPower" aria-label="${powerLabel}">
-                  ${window.ICONS.power}
-                  <span class="power-label">${powerLabel}</span>
-                </button>
-              </div>
-              <div class="hero-timer" id="heroTimer">${isConn ? window.FMT.duration(S.state.uptime) : "00:00:00"}</div>
-              ${S.state.last_error && st === "error" ? `<div style="margin-top:6px;font-size:12px;color:var(--danger);text-align:center;max-width:260px">${window.FMT.esc(window.FMT.translateError(S.state.last_error))}</div>` : ""}
-            </div>
-
-            <div class="hero-ip-widget">
-              <div class="hero-ip-top">
-                <span style="font-size:11.5px;color:var(--text-muted);font-weight:700">${window.t("externalIp")}</span>
-                <button class="btn btn-secondary btn-xs" id="btnCheckIp" ${S.ipLoading ? "disabled" : ""}>${window.t("checkIp")}</button>
-              </div>
-              <div class="hero-ip-main">
-                ${S.ipInfo && S.ipInfo.ok ? window.Flags.svg(S.ipInfo.country_code, "lg") : window.Flags.svg("", "lg")}
-                <div class="ip-info">
-                  <div class="ip-addr ltr">${window.FMT.esc(ipText)}</div>
-                  <div class="ip-meta ${S.ipInfo && S.ipInfo.ok ? "ltr" : ""}" title="${window.FMT.esc(ipMeta)}">${window.FMT.esc(ipMeta)}</div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="active-server-bar">
-            <div class="active-server-meta">
-              ${activeBuiltin ? `<span class="badge proto-vless">${window.t("freeBadge")}</span>` : (selectedCfg ? window.Flags.svg(selectedCfg, "md") : "")}
-              ${!activeBuiltin && selectedCfg ? `<span class="badge proto-${selectedCfg.protocol}">${selectedCfg.protocol}</span>` : ""}
+          <!-- SELECTED LOCATION CARD (Exact PopVPN Card) -->
+          <button type="button" class="pop-location-card" id="btnHomeSwitch">
+            <div class="pop-loc-left">
+              ${window.Flags.svg(activeCc, "lg")}
               <div style="min-width:0;flex:1">
-                <div class="active-server-name">
-                  ${activeBuiltin
-                    ? `⚡ ${builtinNames[activeBuiltin] || activeBuiltin}`
-                    : autoMode && activeSubId
-                    ? `⚡ ${window.t("autoFastestShort")} — ${window.FMT.esc(selectedCfg ? window.Flags.stripFlagEmoji(selectedCfg.name) : "")}`
-                    : selectedCfg
-                    ? window.FMT.esc(window.Flags.stripFlagEmoji(selectedCfg.name))
-                    : window.t("noServerSelected")}
-                </div>
-                <div class="active-server-sub mono">
-                  ${activeBuiltin
-                    ? (builtinSubs[activeBuiltin] || "FREE")
-                    : selectedCfg
-                    ? `${window.FMT.esc(selectedCfg.address)}:${selectedCfg.port} • ${selectedCfg.network.toUpperCase()}${selectedCfg.security !== "none" ? "+" + selectedCfg.security.toUpperCase() : ""}`
-                    : "—"}
-                </div>
+                <div class="pop-loc-kicker">${window.t("selectedLocationLabel")}</div>
+                <div class="pop-loc-name">${window.FMT.esc(locTitle)}</div>
+                <div class="pop-loc-sub mono">${window.FMT.esc(locSub)}</div>
               </div>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-              <span id="homeActivePing">${S.activePingMs !== null ? window.FMT.pingHtml(S.activePingMs) : (!activeBuiltin && selectedCfg ? window.FMT.pingHtml(selectedCfg.tcp_ping) : "")}</span>
-              ${(isConn || selectedCfg) ? `<button class="btn btn-secondary btn-xs" id="btnHomeTestDelay">${isConn ? window.t("healthCheckBtn") : window.t("testDelay")}</button>` : ""}
-              <button class="btn btn-secondary btn-xs" id="btnHomeSwitch">${window.t("changeServer")}</button>
+            <div class="pop-loc-right">
+              <span id="homeActivePing" class="ltr">${window.FMT.esc(locRightMetric)}</span>
+              <span class="pop-loc-chev">›</span>
             </div>
-          </div>
-        </section>
+          </button>
 
-        <!-- Right Column: Live Speed, Chart, Best Server Picker -->
-        <div class="home-side">
-          <div class="stats-row">
-            <div class="stat-card">
-              <div class="stat-label"><span class="legend-dot" style="background:var(--accent)"></span>${window.t("downloadSpeed")}</div>
-              <div class="stat-value" id="valDownSpeed">${window.FMT.speed(S.state.down_speed)}</div>
-              <div class="stat-sub">${window.t("sessionTotal")}: <span class="mono" id="valTotalDown">${window.FMT.bytes(S.state.total_down)}</span></div>
+          <!-- UNIFIED DOWNLOAD/UPLOAD + LIVE THROUGHPUT DUAL-WAVE CARD (Exact PopVPN Card) -->
+          <section class="pop-throughput-card">
+            <div class="pop-speed-grid">
+              <div class="pop-speed-col">
+                <div class="pop-speed-head">
+                  <span class="pop-spd-ic down">↓</span>
+                  <span>${window.t("downloadSpeed")}</span>
+                </div>
+                <div class="pop-speed-val" id="valDownSpeed">${window.FMT.speed(S.state.down_speed)}</div>
+                <div class="pop-speed-tot">${window.t("sessionTotal")} <span class="mono" id="valTotalDown">${window.FMT.bytes(S.state.total_down)}</span></div>
+              </div>
+              <div class="pop-speed-col">
+                <div class="pop-speed-head">
+                  <span class="pop-spd-ic up">↑</span>
+                  <span>${window.t("uploadSpeed")}</span>
+                </div>
+                <div class="pop-speed-val" id="valUpSpeed">${window.FMT.speed(S.state.up_speed)}</div>
+                <div class="pop-speed-tot">${window.t("sessionTotal")} <span class="mono" id="valTotalUp">${window.FMT.bytes(S.state.total_up)}</span></div>
+              </div>
             </div>
-            <div class="stat-card">
-              <div class="stat-label"><span class="legend-dot" style="background:var(--indigo)"></span>${window.t("uploadSpeed")}</div>
-              <div class="stat-value" id="valUpSpeed">${window.FMT.speed(S.state.up_speed)}</div>
-              <div class="stat-sub">${window.t("sessionTotal")}: <span class="mono" id="valTotalUp">${window.FMT.bytes(S.state.total_up)}</span></div>
-            </div>
-          </div>
-
-          <div class="card chart-card">
-            <div class="chart-header">
-              <span>${window.t("liveTraffic")}</span>
-              <div class="chart-legend">
-                <span><span class="legend-dot" style="background:var(--accent)"></span>${window.t("downLabel")}</span>
-                <span><span class="legend-dot" style="background:var(--indigo)"></span>${window.t("upLabel")}</span>
+            <div class="pop-tp-divider"></div>
+            <div class="pop-tp-head">
+              <span>${window.t("liveThroughputTitle")}</span>
+              <div class="pop-tp-legend">
+                <span style="color:var(--pop-down)">● ↓ ${window.t("downLabel")}</span>
+                <span style="color:var(--pop-up)">● ↑ ${window.t("upLabel")}</span>
               </div>
             </div>
             <canvas id="trafficCanvas"></canvas>
+          </section>
+        </div>
+
+        <!-- SECONDARY COLUMN: Source Switcher, Quick Best Servers, Speed Test & Quick Paste -->
+        <div class="pop-side-col">
+          <div class="card" style="padding:12px 14px">
+            <div class="source-selector-row" style="margin:0">
+              <div class="source-tabs">${sourceChips}</div>
+              ${activeSubId ? `
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--text-secondary);cursor:pointer">
+                  <span>${window.t("autoFastestShort")}</span>
+                  <label class="switch">
+                    <input type="checkbox" id="chkHomeAuto" ${autoMode ? "checked" : ""} />
+                    <span class="switch-slider"></span>
+                  </label>
+                </label>` : ""}
+            </div>
           </div>
 
           ${renderBestServersCardHtml(activeSubId, activeGroupId)}
-        </div>
 
-        <!-- Real Download & Upload Speed Test Widget -->
-        ${renderSpeedTestCardHtml()}
+          ${renderSpeedTestCardHtml()}
 
-        <!-- Bottom Quick Paste Bar -->
-        <div class="card quick-paste-card">
-          <textarea id="homeQuickPaste" class="input" dir="auto" rows="1" style="min-height:38px;max-height:90px;resize:none;line-height:1.45" placeholder="${window.FMT.esc(window.t("quickPastePlaceholder"))}"></textarea>
-          <button class="btn btn-primary" id="btnHomeQuickPaste">${window.t("importBtn")}</button>
+          <div class="card quick-paste-card">
+            <textarea id="homeQuickPaste" class="input" dir="auto" rows="1" style="min-height:38px;max-height:90px;resize:none;line-height:1.45" placeholder="${window.FMT.esc(window.t("quickPastePlaceholder"))}"></textarea>
+            <button class="btn btn-primary" id="btnHomeQuickPaste">${window.t("importBtn")}</button>
+          </div>
         </div>
       </div>
     `;

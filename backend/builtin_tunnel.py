@@ -426,29 +426,29 @@ def start_builtin_helper(
 
     if prof["id"] == "masque1":
         cfg_path = str(work_dir / "aether-masque1.toml")
-        # 1. Full-speed Germany DE via QUIC handshake migration + STUN/QUIC-v2 opener
-        # 2. Fragmented MASQUE H2 carrying Psiphon DE inside (ISP only sees fragmented Cloudflare HTTPS!)
-        # 3. Zero-Psiphon Direct Fragmented MASQUE H2 (guarantees connection even if Psiphon is blocked!)
-        # 4. Zero-Psiphon Direct MASQUE H3 + STUN/QUIC-v2 opener
+        # 1. Full-speed Germany DE via QUIC handshake migration + STUN/QUIC-v2 opener (Irancell/mobile)
+        # 2. Direct Fragmented MASQUE H2 carrying Psiphon DE inside
+        # 3. Mokhaberat/Asiatech bypass: MASQUE H2 WARP dialed THROUGH Psiphon DE (--peer skips scan!)
+        # 4. Ultra-strict TCI/Asiatech rescue: MASQUE H2 WARP through Psiphon CDN-Fronting
         stages = [
             (
                 "MASQUE 1 (DE • HTTP/3 QUIC)",
                 [
                     "--masque", "--h3", "--handshake-via", "DE", "--exit-loc", "DE",
                     "--opener", "auto", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "20",
+                    "--startup-secs", "18",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m1_h3"),
                     "--bind", bind_main,
                 ],
                 f"socks5 server listening on {bind_main}",
-                28.0,
+                24.0,
             ),
             (
                 "MASQUE 1 (DE • HTTP/2 Anti-DPI)",
                 [
                     "--masque", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "35",
+                    "--startup-secs", "24",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m1_in"),
                     "--bind", bind_aux,
@@ -456,43 +456,50 @@ def start_builtin_helper(
                     "--psiphon-bind", bind_main,
                 ],
                 "psiphon is ready",
-                55.0,
+                34.0,
             ),
             (
-                "MASQUE 1 (Direct HTTP/2 Anti-DPI)",
+                "MASQUE 1 (DE • HTTP/2 WARP Reverse)",
                 [
-                    "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "40",
+                    "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "45",
                     "--masque-config", cfg_path,
+                    "--psiphon-dir", str(work_dir / "ps_m1_rev"),
                     "--bind", bind_main,
+                    "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                    "--psiphon-bind", bind_aux,
                 ],
                 f"socks5 server listening on {bind_main}",
-                50.0,
+                68.0,
             ),
             (
-                "MASQUE 1 (Direct HTTP/3 QUIC)",
+                "MASQUE 1 (HTTP/2 WARP CDN Rescue)",
                 [
-                    "--masque", "--h3", "--opener", "auto", "--fragment", "--noize", "gfw", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "30",
+                    "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "45",
                     "--masque-config", cfg_path,
+                    "--psiphon-dir", str(work_dir / "ps_m1_rev_cdn"),
                     "--bind", bind_main,
+                    "--psiphon-reverse", "--psiphon-mode", "cdn",
+                    "--psiphon-bind", bind_aux,
                 ],
                 f"socks5 server listening on {bind_main}",
-                40.0,
+                68.0,
             ),
         ]
     elif prof["id"] == "masque2":
         cfg_path = str(work_dir / "aether-masque2.toml")
-        # Straight to Anti-DPI Fragmented HTTP/2 TCP (zero UDP wait!)
-        # 1. Fragmented MASQUE H2 -> Psiphon DE inside (ISP only sees fragmented Cloudflare HTTPS!)
-        # 2. Zero-Psiphon Direct Fragmented MASQUE H2 (fast direct rescue on strict Iran ISPs!)
-        # 3. Psiphon DE -> Fragmented MASQUE H2 Reverse (when Cloudflare H2 edges are directly filtered)
+        # Fixed-line / Mokhaberat / Asiatech / Hamrah-e-Aval optimized HTTP/2 TCP (zero UDP wait!)
+        # 1. Fragmented MASQUE H2 -> Psiphon DE inside
+        # 2. Mokhaberat/Asiatech bypass: MASQUE H2 WARP dialed THROUGH Psiphon DE (--peer skips scan!)
+        # 3. Ultra-strict TCI/Asiatech rescue: MASQUE H2 WARP through Psiphon CDN-Fronting
+        # 4. Zero-Psiphon Direct Fragmented MASQUE H2
         stages = [
             (
                 "MASQUE 2 (DE • HTTP/2 Anti-DPI)",
                 [
                     "--masque", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "35",
+                    "--startup-secs", "22",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m2_in"),
                     "--bind", bind_aux,
@@ -500,33 +507,46 @@ def start_builtin_helper(
                     "--psiphon-bind", bind_main,
                 ],
                 "psiphon is ready",
-                55.0,
+                32.0,
             ),
             (
-                "MASQUE 2 (Direct HTTP/2 Anti-DPI)",
+                "MASQUE 2 (DE • HTTP/2 WARP Reverse)",
                 [
-                    "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "40",
-                    "--masque-config", cfg_path,
-                    "--bind", bind_main,
-                ],
-                f"socks5 server listening on {bind_main}",
-                50.0,
-            ),
-            (
-                "MASQUE 2 (DE • HTTP/2 WARP)",
-                [
-                    "--masque", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "40",
+                    "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "45",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / "ps_m2_rev"),
                     "--bind", bind_main,
                     "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
                     "--psiphon-bind", bind_aux,
-                    "--exit-loc", "DE",
                 ],
                 f"socks5 server listening on {bind_main}",
-                60.0,
+                68.0,
+            ),
+            (
+                "MASQUE 2 (HTTP/2 WARP CDN Rescue)",
+                [
+                    "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "45",
+                    "--masque-config", cfg_path,
+                    "--psiphon-dir", str(work_dir / "ps_m2_rev_cdn"),
+                    "--bind", bind_main,
+                    "--psiphon-reverse", "--psiphon-mode", "cdn",
+                    "--psiphon-bind", bind_aux,
+                ],
+                f"socks5 server listening on {bind_main}",
+                68.0,
+            ),
+            (
+                "MASQUE 2 (Direct HTTP/2 Anti-DPI)",
+                [
+                    "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "35",
+                    "--masque-config", cfg_path,
+                    "--bind", bind_main,
+                ],
+                f"socks5 server listening on {bind_main}",
+                45.0,
             ),
         ]
     elif prof["id"] == "psiphon":
@@ -566,7 +586,7 @@ def start_builtin_helper(
                 f"Psiphon ({reg_lbl} • HTTP/2 Anti-DPI)",
                 [
                     "--masque", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "40",
+                    "--startup-secs", "35",
                     "--masque-config", cfg_path,
                     "--psiphon-dir", str(work_dir / f"ps_h2_{dir_suffix}"),
                     "--bind", bind_aux,
@@ -575,23 +595,33 @@ def start_builtin_helper(
                     "--psiphon-bind", bind_main,
                 ],
                 "psiphon is ready",
-                65.0,
+                60.0,
             ),
         ]
     else:  # gool
         cfg_path = str(work_dir / "aether-gool.toml")
-        wg_cfg_path = str(work_dir / "aether-gool-classic.toml")
-        # 1. Real WireGuard-over-MASQUE HTTP/3 + STUN/QUIC-v2 opener + Foreign NAT64
-        # 2. Real WireGuard-over-MASQUE HTTP/2 + Fragment + Foreign NAT64
-        # 3. MASQUE-in-MASQUE HTTP/2 + Fragment (double-hop pure TCP, zero UDP/NAT64 needed!)
-        # 4. Classic WARP-in-WARP with GFW obfuscation + API fragment
-        # 5. Direct Fragmented MASQUE H2 safety net (zero-Psiphon rescue!)
+        # 1. Direct WireGuard-over-MASQUE HTTP/3 + STUN/QUIC-v2 opener (Irancell/mobile)
+        # 2. Direct WireGuard-over-MASQUE HTTP/2 + Fragment
+        # 3. Mokhaberat/Asiatech bypass: REAL Gool dialed THROUGH Psiphon (--peer skips scan!)
+        # 4. Ultra-strict TCI/Asiatech rescue: REAL Gool dialed THROUGH Psiphon CDN-Fronting!
+        # 5. MASQUE-in-MASQUE HTTP/2 zero-Psiphon backup
         stages = [
             (
                 "Gool (WARP-in-MASQUE HTTP/3)",
                 [
                     "--gool", "--h3", "--opener", "auto", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "22",
+                    "--startup-secs", "16",
+                    "--masque-config", cfg_path,
+                    "--bind", bind_main,
+                ],
+                f"socks5 server listening on {bind_main}",
+                22.0,
+            ),
+            (
+                "Gool (WARP-in-MASQUE HTTP/2)",
+                [
+                    "--gool", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "24",
                     "--masque-config", cfg_path,
                     "--bind", bind_main,
                 ],
@@ -599,48 +629,43 @@ def start_builtin_helper(
                 32.0,
             ),
             (
-                "Gool (WARP-in-MASQUE HTTP/2)",
+                "Gool (WARP-in-MASQUE Reverse)",
                 [
-                    "--gool", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "40",
+                    "--gool", "--h2", "--peer", "162.159.198.2:443", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "48",
                     "--masque-config", cfg_path,
+                    "--psiphon-dir", str(work_dir / "ps_gool_rev"),
                     "--bind", bind_main,
+                    "--psiphon-reverse", "--psiphon-mode", "auto",
+                    "--psiphon-bind", bind_aux,
                 ],
                 f"socks5 server listening on {bind_main}",
-                55.0,
+                75.0,
+            ),
+            (
+                "Gool (WARP-in-MASQUE CDN Rescue)",
+                [
+                    "--gool", "--h2", "--peer", "162.159.198.2:443", "--turbo", "--no-quick-reconnect", "-4",
+                    "--startup-secs", "48",
+                    "--masque-config", cfg_path,
+                    "--psiphon-dir", str(work_dir / "ps_gool_rev_cdn"),
+                    "--bind", bind_main,
+                    "--psiphon-reverse", "--psiphon-mode", "cdn",
+                    "--psiphon-bind", bind_aux,
+                ],
+                f"socks5 server listening on {bind_main}",
+                75.0,
             ),
             (
                 "Gool (MASQUE-in-MASQUE HTTP/2)",
                 [
                     "--mim", "--h2", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "40",
-                    "--masque-config", cfg_path,
-                    "--bind", bind_main,
-                ],
-                f"socks5 server listening on {bind_main}",
-                55.0,
-            ),
-            (
-                "Gool Classic (WARP-in-WARP GFW)",
-                [
-                    "--gool-classic", "--noize", "gfw", "--fragment", "--turbo", "--no-quick-reconnect", "-4",
                     "--startup-secs", "30",
-                    "--wg-config", wg_cfg_path,
+                    "--masque-config", cfg_path,
                     "--bind", bind_main,
                 ],
                 f"socks5 server listening on {bind_main}",
                 40.0,
-            ),
-            (
-                "Gool (Direct HTTP/2 Anti-DPI)",
-                [
-                    "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "--no-quick-reconnect", "-4",
-                    "--startup-secs", "40",
-                    "--masque-config", cfg_path,
-                    "--bind", bind_main,
-                ],
-                f"socks5 server listening on {bind_main}",
-                50.0,
             ),
         ]
 

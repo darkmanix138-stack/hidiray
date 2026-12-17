@@ -11,7 +11,7 @@ class Storage(context: Context) {
     fun getSettings(): JSONObject = synchronized(lock) {
         val raw = prefs.getString("settings", null)
         val obj = try { if (raw != null) JSONObject(raw) else JSONObject() } catch (_: Exception) { JSONObject() }
-        if (!obj.has("theme")) obj.put("theme", "midnight")
+        if (!obj.has("theme")) obj.put("theme", "emerald")
         if (!obj.has("language")) obj.put("language", "fa")
         if (!obj.has("bypass_iran")) obj.put("bypass_iran", true)
         if (!obj.has("lite_mode")) obj.put("lite_mode", false)

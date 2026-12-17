@@ -44,8 +44,8 @@ window.TrafficChart = class TrafficChart {
     if (rect.width <= 0 || rect.height <= 0) return;
 
     const cs = getComputedStyle(document.documentElement);
-    const downColor = cs.getPropertyValue("--accent").trim() || "#10b981";
-    const upColor = cs.getPropertyValue("--indigo").trim() || "#6366f1";
+    const downColor = cs.getPropertyValue("--pop-down").trim() || "#38bdf8";
+    const upColor = cs.getPropertyValue("--pop-up").trim() || "#f43f5e";
 
     const dpr = window.devicePixelRatio || 1;
     const w = Math.floor(rect.width);
@@ -59,15 +59,15 @@ window.TrafficChart = class TrafficChart {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const padTop = 10;
+    const padTop = 8;
     const padBottom = 6;
     const plotH = h - padTop - padBottom;
-    const maxVal = Math.max(16384, ...this.down, ...this.up) * 1.15;
+    const maxVal = Math.max(8192, ...this.down, ...this.up) * 1.18;
 
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
     ctx.lineWidth = 1;
-    for (let i = 0; i < 3; i++) {
-      const y = padTop + (plotH * i) / 2;
+    for (let i = 1; i <= 2; i++) {
+      const y = padTop + (plotH * i) / 3;
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(w, y);
@@ -76,6 +76,7 @@ window.TrafficChart = class TrafficChart {
 
     const drawSeries = (arr, stroke) => {
       const step = w / (this.maxPoints - 1);
+      ctx.save();
       ctx.beginPath();
       arr.forEach((val, idx) => {
         const x = idx * step;
@@ -90,17 +91,21 @@ window.TrafficChart = class TrafficChart {
       });
 
       ctx.strokeStyle = stroke;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.4;
+      ctx.shadowColor = this._hexToRgba(stroke, 0.55);
+      ctx.shadowBlur = 8;
       ctx.stroke();
+      ctx.shadowBlur = 0;
 
       ctx.lineTo(w, h);
       ctx.lineTo(0, h);
       ctx.closePath();
       const grad = ctx.createLinearGradient(0, padTop, 0, h);
-      grad.addColorStop(0, this._hexToRgba(stroke, 0.28));
+      grad.addColorStop(0, this._hexToRgba(stroke, 0.30));
       grad.addColorStop(1, this._hexToRgba(stroke, 0.0));
       ctx.fillStyle = grad;
       ctx.fill();
+      ctx.restore();
     };
 
     drawSeries(this.up, upColor);

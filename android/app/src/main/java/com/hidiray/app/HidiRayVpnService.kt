@@ -268,6 +268,14 @@ class HidiRayVpnService : VpnService() {
             "--no-quick-reconnect",
             "-4"
         )
+        val revBase = listOf(
+            bin.absolutePath,
+            "--native-lib-dir", nativeDir.absolutePath,
+            "--perf", "low",
+            "--turbo",
+            "--no-quick-reconnect",
+            "-4"
+        )
 
         val stages = when (mode) {
             "masque1" -> {
@@ -276,17 +284,17 @@ class HidiRayVpnService : VpnService() {
                     AetherStage(
                         base + listOf(
                             "--masque", "--h3", "--handshake-via", "DE", "--exit-loc", "DE",
-                            "--opener", "auto", "--startup-secs", "20",
+                            "--opener", "auto", "--startup-secs", "18",
                             "--masque-config", cfg,
                             "--psiphon-dir", File(workDir, "ps_m1_h3").absolutePath,
                             "--bind", bindMain
                         ),
                         "socks5 server listening on $bindMain",
-                        28_000L
+                        24_000L
                     ),
                     AetherStage(
                         base + listOf(
-                            "--masque", "--h2", "--startup-secs", "35",
+                            "--masque", "--h2", "--startup-secs", "24",
                             "--masque-config", cfg,
                             "--psiphon-dir", File(workDir, "ps_m1_in").absolutePath,
                             "--bind", bindAux,
@@ -294,25 +302,31 @@ class HidiRayVpnService : VpnService() {
                             "--psiphon-bind", bindMain
                         ),
                         "psiphon is ready",
-                        55_000L
+                        34_000L
                     ),
                     AetherStage(
-                        base + listOf(
-                            "--masque", "--h2", "--noize", "gfw", "--startup-secs", "40",
+                        revBase + listOf(
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "45",
                             "--masque-config", cfg,
-                            "--bind", bindMain
+                            "--psiphon-dir", File(workDir, "ps_m1_rev").absolutePath,
+                            "--bind", bindMain,
+                            "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                            "--psiphon-bind", bindAux
                         ),
                         "socks5 server listening on $bindMain",
-                        50_000L
+                        68_000L
                     ),
                     AetherStage(
-                        base + listOf(
-                            "--masque", "--h3", "--opener", "auto", "--noize", "gfw", "--startup-secs", "30",
+                        revBase + listOf(
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "45",
                             "--masque-config", cfg,
-                            "--bind", bindMain
+                            "--psiphon-dir", File(workDir, "ps_m1_rev_cdn").absolutePath,
+                            "--bind", bindMain,
+                            "--psiphon-reverse", "--psiphon-mode", "cdn",
+                            "--psiphon-bind", bindAux
                         ),
                         "socks5 server listening on $bindMain",
-                        40_000L
+                        68_000L
                     )
                 )
             }
@@ -321,7 +335,7 @@ class HidiRayVpnService : VpnService() {
                 listOf(
                     AetherStage(
                         base + listOf(
-                            "--masque", "--h2", "--startup-secs", "35",
+                            "--masque", "--h2", "--startup-secs", "22",
                             "--masque-config", cfg,
                             "--psiphon-dir", File(workDir, "ps_m2_in").absolutePath,
                             "--bind", bindAux,
@@ -329,29 +343,40 @@ class HidiRayVpnService : VpnService() {
                             "--psiphon-bind", bindMain
                         ),
                         "psiphon is ready",
-                        55_000L
+                        32_000L
                     ),
                     AetherStage(
-                        base + listOf(
-                            "--masque", "--h2", "--noize", "gfw", "--startup-secs", "40",
-                            "--masque-config", cfg,
-                            "--bind", bindMain
-                        ),
-                        "socks5 server listening on $bindMain",
-                        50_000L
-                    ),
-                    AetherStage(
-                        base + listOf(
-                            "--masque", "--h2", "--startup-secs", "40",
+                        revBase + listOf(
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "45",
                             "--masque-config", cfg,
                             "--psiphon-dir", File(workDir, "ps_m2_rev").absolutePath,
                             "--bind", bindMain,
                             "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                            "--psiphon-bind", bindAux,
-                            "--exit-loc", "DE"
+                            "--psiphon-bind", bindAux
                         ),
                         "socks5 server listening on $bindMain",
-                        60_000L
+                        68_000L
+                    ),
+                    AetherStage(
+                        revBase + listOf(
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "45",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_m2_rev_cdn").absolutePath,
+                            "--bind", bindMain,
+                            "--psiphon-reverse", "--psiphon-mode", "cdn",
+                            "--psiphon-bind", bindAux
+                        ),
+                        "socks5 server listening on $bindMain",
+                        68_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--masque", "--h2", "--noize", "gfw", "--startup-secs", "35",
+                            "--masque-config", cfg,
+                            "--bind", bindMain
+                        ),
+                        "socks5 server listening on $bindMain",
+                        45_000L
                     )
                 )
             }
@@ -385,24 +410,32 @@ class HidiRayVpnService : VpnService() {
                     ),
                     AetherStage(
                         base + listOf(
-                            "--masque", "--h2", "--startup-secs", "40",
+                            "--masque", "--h2", "--startup-secs", "35",
                             "--masque-config", cfg,
                             "--psiphon-dir", File(workDir, "ps_h2_$dirSuffix").absolutePath,
                             "--bind", bindAux,
                             "--psiphon", "--psiphon-mode", "auto"
                         ) + regArgs + listOf("--psiphon-bind", bindMain),
                         "psiphon is ready",
-                        65_000L
+                        60_000L
                     )
                 )
             }
             else -> {
                 val cfg = File(workDir, "aether-gool.toml").absolutePath
-                val wgCfg = File(workDir, "aether-gool-classic.toml").absolutePath
                 listOf(
                     AetherStage(
                         base + listOf(
-                            "--gool", "--h3", "--opener", "auto", "--startup-secs", "22",
+                            "--gool", "--h3", "--opener", "auto", "--startup-secs", "16",
+                            "--masque-config", cfg,
+                            "--bind", bindMain
+                        ),
+                        "socks5 server listening on $bindMain",
+                        22_000L
+                    ),
+                    AetherStage(
+                        base + listOf(
+                            "--gool", "--h2", "--startup-secs", "24",
                             "--masque-config", cfg,
                             "--bind", bindMain
                         ),
@@ -410,40 +443,37 @@ class HidiRayVpnService : VpnService() {
                         32_000L
                     ),
                     AetherStage(
-                        base + listOf(
-                            "--gool", "--h2", "--startup-secs", "40",
+                        revBase + listOf(
+                            "--gool", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "48",
                             "--masque-config", cfg,
-                            "--bind", bindMain
+                            "--psiphon-dir", File(workDir, "ps_gool_rev").absolutePath,
+                            "--bind", bindMain,
+                            "--psiphon-reverse", "--psiphon-mode", "auto",
+                            "--psiphon-bind", bindAux
                         ),
                         "socks5 server listening on $bindMain",
-                        55_000L
+                        75_000L
+                    ),
+                    AetherStage(
+                        revBase + listOf(
+                            "--gool", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "48",
+                            "--masque-config", cfg,
+                            "--psiphon-dir", File(workDir, "ps_gool_rev_cdn").absolutePath,
+                            "--bind", bindMain,
+                            "--psiphon-reverse", "--psiphon-mode", "cdn",
+                            "--psiphon-bind", bindAux
+                        ),
+                        "socks5 server listening on $bindMain",
+                        75_000L
                     ),
                     AetherStage(
                         base + listOf(
-                            "--mim", "--h2", "--startup-secs", "40",
+                            "--mim", "--h2", "--startup-secs", "30",
                             "--masque-config", cfg,
-                            "--bind", bindMain
-                        ),
-                        "socks5 server listening on $bindMain",
-                        55_000L
-                    ),
-                    AetherStage(
-                        base + listOf(
-                            "--gool-classic", "--noize", "gfw", "--startup-secs", "30",
-                            "--wg-config", wgCfg,
                             "--bind", bindMain
                         ),
                         "socks5 server listening on $bindMain",
                         40_000L
-                    ),
-                    AetherStage(
-                        base + listOf(
-                            "--masque", "--h2", "--noize", "gfw", "--startup-secs", "40",
-                            "--masque-config", cfg,
-                            "--bind", bindMain
-                        ),
-                        "socks5 server listening on $bindMain",
-                        50_000L
                     )
                 )
             }

@@ -47,7 +47,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_VPN = 101
         private const val REQ_NOTIF = 102
         private const val REQ_INSTALL_UNKNOWN = 103
-        const val APP_VERSION = "2.4.1"
+        const val APP_VERSION = "2.5.0"
         const val GITHUB_URL = "https://github.com/darkmanix138-stack/hidiray"
     }
 
@@ -457,6 +457,80 @@ class MainActivity : AppCompatActivity() {
                     .put("country_code", exitCc)
                     .put("builtin_pings", bPings)
                 )
+            }
+        }
+
+        @JavascriptInterface
+        fun runSpeedTest() {
+            scope.launch(Dispatchers.IO) {
+                val connected = HidiRayVpnService.status == "connected"
+                val proxy = if (connected) Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 10808)) else Proxy.NO_PROXY
+                try {
+                    pushJsEvent("speedtest_update", JSONObject().put("running", true).put("phase", "ping").put("progress", 12))
+                    var pingMs = if (connected) HidiRayVpnService.measureActiveDelay().toInt() else -1
+                    if (pingMs <= 0) {
+                        val t0 = System.nanoTime()
+                        val c = (URL("https://www.gstatic.com/generate_204").openConnection(proxy) as HttpURLConnection).apply {
+                            connectTimeout = 6000; readTimeout = 6000
+                        }
+                        c.responseCode
+                        c.disconnect()
+                        pingMs = maxOf(1, ((System.nanoTime() - t0) / 1_000_000L).toInt())
+                    }
+                    pushJsEvent("speedtest_update", JSONObject().put("running", true).put("phase", "download").put("progress", 35).put("ping_ms", pingMs))
+
+                    // Download test (4 MB via Cloudflare speed endpoint)
+                    val dlStart = System.nanoTime()
+                    var dlBytes = 0L
+                    val dlConn = (URL("https://speed.cloudflare.com/__down?bytes=4000000").openConnection(proxy) as HttpURLConnection).apply {
+                        connectTimeout = 9000; readTimeout = 14000
+                        setRequestProperty("User-Agent", "HidiRay/$APP_VERSION")
+                    }
+                    dlConn.inputStream.use { inp ->
+                        val buf = ByteArray(32768)
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n <= 0) break
+                            dlBytes += n
+                            if ((System.nanoTime() - dlStart) > 8_000_000_000L) break
+                        }
+                    }
+                    dlConn.disconnect()
+                    val dlSec = maxOf(0.1, (System.nanoTime() - dlStart) / 1_000_000_000.0)
+                    val downMbps = Math.round(((dlBytes * 8.0) / dlSec / 1_000_000.0) * 100.0) / 100.0
+                    pushJsEvent("speedtest_update", JSONObject().put("running", true).put("phase", "upload").put("progress", 72).put("ping_ms", pingMs).put("down_mbps", downMbps))
+
+                    // Upload test (1.2 MB via Cloudflare speed endpoint)
+                    var upMbps = 0.0
+                    try {
+                        val payload = ByteArray(1_200_000) { 0x41 }
+                        val upStart = System.nanoTime()
+                        val upConn = (URL("https://speed.cloudflare.com/__up").openConnection(proxy) as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            doOutput = true
+                            connectTimeout = 9000; readTimeout = 14000
+                            setFixedLengthStreamingMode(payload.size)
+                            setRequestProperty("Content-Type", "application/octet-stream")
+                            setRequestProperty("User-Agent", "HidiRay/$APP_VERSION")
+                        }
+                        upConn.outputStream.use { it.write(payload); it.flush() }
+                        upConn.responseCode
+                        upConn.disconnect()
+                        val upSec = maxOf(0.1, (System.nanoTime() - upStart) / 1_000_000_000.0)
+                        upMbps = Math.round(((payload.size * 8.0) / upSec / 1_000_000.0) * 100.0) / 100.0
+                    } catch (_: Exception) {}
+
+                    pushJsEvent("speedtest_update", JSONObject()
+                        .put("running", false).put("phase", "done").put("progress", 100)
+                        .put("ping_ms", pingMs).put("down_mbps", downMbps).put("up_mbps", upMbps)
+                        .put("via_proxy", connected)
+                    )
+                } catch (e: Exception) {
+                    pushJsEvent("speedtest_update", JSONObject()
+                        .put("running", false).put("phase", "error").put("progress", 0)
+                        .put("error", e.message ?: if (isEnglish()) "Speed test failed" else "خطا در تست سرعت")
+                    )
+                }
             }
         }
 
