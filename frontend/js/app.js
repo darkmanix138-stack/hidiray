@@ -27,10 +27,10 @@
 
   const S = {
     view: "home",
-    version: "2.5.1",
+    version: "2.5.2",
     author: "DarkManix",
     github: "https://github.com/darkmanix138-stack/hidiray",
-    updateInfo: { checked: false, has_update: false, latest_version: "2.5.1", download_url: "", release_url: "" },
+    updateInfo: { checked: false, has_update: false, latest_version: "2.5.2", download_url: "", release_url: "" },
     updateDl: { status: "idle", percent: 0, downloaded_bytes: 0, total_bytes: 0, speed_bps: 0, version: "", error: "" },
     healthBusy: false,
     healthInfo: null,
@@ -163,17 +163,23 @@
           S.chart.reset();
           S.activePingMs = null;
         } else if (prev !== "connected") {
-          // Auto-check external IP + flag & active ping shortly after connecting
+          // Auto-check external IP + flag & active real tunnel ping after handshake warms up
           setTimeout(() => {
             if (S.state.status === "connected") {
               runIpCheck(true);
               window.API.post("/api/test/active", {}).then((res) => {
                 S.activePingMs = res.delay;
+                if (res.id > 0 && res.delay > 0) {
+                  const c = S.configs.find((x) => x.id === res.id);
+                  if (c) c.real_delay = res.delay;
+                }
                 const slot = document.getElementById("homeActivePing");
-                if (slot) slot.innerHTML = window.FMT.pingHtml(res.delay);
+                if (slot) {
+                  slot.innerHTML = res.delay > 0 ? `${res.delay} ms` : window.FMT.pingHtml(res.delay);
+                }
               }).catch(() => {});
             }
-          }, 1000);
+          }, 1600);
         }
         updateChromeStatus();
         if (S.view === "home" || S.view === "configs" || S.view === "subscriptions" || S.view === "cores") {
@@ -1201,6 +1207,8 @@
 
     const locRightMetric = S.activePingMs !== null && S.activePingMs > 0
       ? `${S.activePingMs} ms`
+      : (!activeBuiltin && selectedCfg && selectedCfg.real_delay > 0)
+      ? `${selectedCfg.real_delay} ms`
       : (!activeBuiltin && selectedCfg && selectedCfg.tcp_ping > 0)
       ? `${selectedCfg.tcp_ping} ms`
       : (activeBuiltin && S.builtinPings && S.builtinPings[activeBuiltin] > 0)

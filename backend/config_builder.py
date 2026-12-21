@@ -1055,8 +1055,21 @@ def build_singbox_config(
         sb_rules.append({"protocol": "quic", "action": "reject"})
 
     app_rule_active = False
-    if proxy_mode == "tun" and cfg.get("builtin_mode"):
-        sb_rules.append({"process_name": ["aether.exe", "psiphon-tunnel-core.exe", "usque.exe", "warp-plus.exe"], "outbound": "direct"})
+    if proxy_mode == "tun":
+        # Always bypass HidiRay's own direct ping sockets, temporary test cores & built-in helpers
+        # so TCP Ping and Real Delay tests NEVER loop back into HidiRayTun while connected!
+        # (Traffic sent explicitly to 127.0.0.1:http_port stays loopback and still goes through the VPN.)
+        sb_rules.append({
+            "process_name": [
+                "HidiRay.exe",
+                "xray.exe",
+                "aether.exe",
+                "psiphon-tunnel-core.exe",
+                "usque.exe",
+                "warp-plus.exe",
+            ],
+            "outbound": "direct",
+        })
         app_rule_active = True
     direct_custom_suffixes: list[str] = []
 

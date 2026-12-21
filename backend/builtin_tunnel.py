@@ -305,6 +305,48 @@ def _kill_procs_parallel(procs: list[subprocess.Popen]) -> None:
         th.join(timeout=3.0)
 
 
+def _seed_shared_identity(work_dir: Path, target_cfg: Path, kind: str) -> None:
+    """Reuse an already-provisioned WARP/MASQUE identity so lanes skip slow Cloudflare API registration."""
+    try:
+        if target_cfg.is_file() and target_cfg.stat().st_size > 200:
+            return
+        shared = work_dir / (f"aether-{kind}-shared.toml")
+        candidates = [shared]
+        if kind == "masque":
+            candidates.extend(sorted(work_dir.glob("aether-m*.toml")))
+        else:
+            candidates.extend(sorted(work_dir.glob("aether-gool*.toml")))
+        for cand in candidates:
+            if cand == target_cfg or cand.name.endswith(("-lastconn.toml", "-gool.toml", "-secondary.toml")):
+                continue
+            if cand.is_file() and cand.stat().st_size > 200:
+                shutil.copy2(cand, target_cfg)
+                # Also seed Gool inner wireguard identity if present beside the donor
+                if kind == "gool":
+                    donor_inner = cand.with_name(cand.stem + "-gool.toml")
+                    tgt_inner = target_cfg.with_name(target_cfg.stem + "-gool.toml")
+                    if donor_inner.is_file() and donor_inner.stat().st_size > 150 and not tgt_inner.is_file():
+                        shutil.copy2(donor_inner, tgt_inner)
+                return
+    except Exception:
+        pass
+
+
+def _save_shared_identity(work_dir: Path, winner_cfg: Path | None, kind: str) -> None:
+    """Persist a verified MASQUE/Gool identity to the shared seed file for instant future connects."""
+    try:
+        if not winner_cfg or not winner_cfg.is_file() or winner_cfg.stat().st_size <= 200:
+            return
+        shared = work_dir / f"aether-{kind}-shared.toml"
+        shutil.copy2(winner_cfg, shared)
+        if kind == "gool":
+            win_inner = winner_cfg.with_name(winner_cfg.stem + "-gool.toml")
+            if win_inner.is_file() and win_inner.stat().st_size > 150:
+                shutil.copy2(win_inner, shared.with_name(shared.stem + "-gool.toml"))
+    except Exception:
+        pass
+
+
 def _load_last_winner(work_dir: Path, cache_key: str) -> str:
     try:
         p = work_dir / f"last_winner_{cache_key}.json"
@@ -337,7 +379,7 @@ def _race_aether_wave(
     log: Callable[[str, str], None],
     cancel_event: threading.Event | None = None,
 ) -> tuple[subprocess.Popen | None, int, str, str]:
-    """Happy-Eyeballs parallel route racer: launches multiple Iran/Asiatech routes concurrently.
+    """Low-congestion 2-lane route racer (NEVER runs >1 Psiphon simultaneously to avoid flooding ADSL modems).
 
     The FIRST route that completes genuine end-to-end data-plane validation and opens its local SOCKS5
     listener wins immediately; all losing racers are cleanly terminated in parallel.
@@ -347,6 +389,10 @@ def _race_aether_wave(
         return None, base_socks_port, "", "No routes configured"
 
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    env_map = os.environ.copy()
+    env_map.setdefault("AETHER_MASQUE_H2_KEEPALIVE_SECS", "10")
+    env_map.setdefault("AETHER_MASQUE_H2_KEEPALIVE_TIMEOUT_SECS", "25")
+    env_map.setdefault("AETHER_MASQUE_RECONNECT_SECS", "1")
     ports = _pick_free_local_ports(base_socks_port, len(racers) * 2)
     slots: list[dict[str, Any]] = []
     for idx, r in enumerate(racers):
@@ -363,6 +409,7 @@ def _race_aether_wave(
             "port": main_p,
             "args": args,
             "needle": needle,
+            "cfg_path": r.get("cfg_path"),
             "started": False,
             "proc": None,
             "ready_evt": threading.Event(),
@@ -385,11 +432,12 @@ def _race_aether_wave(
             if overlay_json and overlay_json.is_file():
                 cmd.extend(["--psiphon-config", str(overlay_json)])
 
-        log("INFO", f"Racing route: {slot['label']}...")
+        log("INFO", f"Trying route: {slot['label']}...")
         try:
             proc = subprocess.Popen(
                 cmd,
                 cwd=str(work_dir),
+                env=env_map,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 creationflags=flags,
@@ -503,7 +551,12 @@ def start_builtin_helper(
     cancel_event: threading.Event | None = None,
     psiphon_region: str = "",
 ) -> tuple[subprocess.Popen, dict[str, Any]]:
-    """Start Iran/Asiatech/Mokhaberat-proof Aether MASQUE 1, MASQUE 2, Gool, or Psiphon via parallel Happy-Eyeballs racing."""
+    """Start ADSL/Iran-ISP-proof Aether MASQUE 1, MASQUE 2, Gool, or Psiphon without flooding home ADSL modems.
+
+    Critical rule: NEVER run more than ONE psiphon-tunnel-core process at a time! Each wave pairs at most
+    one uncontested Psiphon reverse tunnel with one lightweight non-Psiphon direct route (and pre-seeds
+    shared WARP identities to eliminate duplicate Cloudflare API registrations and 429 throttling).
+    """
     prof = get_builtin_profile(mode)
     if not prof:
         raise ValueError(f"Unknown built-in mode: {mode}")
@@ -530,389 +583,418 @@ def start_builtin_helper(
     def _ready_psiphon(_bind_main: str) -> str:
         return "psiphon is ready"
 
-    wave1: list[dict[str, Any]] = []
-    wave2: list[dict[str, Any]] = []
+    def _prep_cfg(filename: str, kind: str) -> Path:
+        p = work_dir / filename
+        _seed_shared_identity(work_dir, p, kind)
+        return p
+
+    # List of (wave_racers, wave_timeout_sec) — STRICTLY <= 1 Psiphon process per wave!
+    waves: list[tuple[list[dict[str, Any]], float]] = []
+    id_kind = "gool" if prof["id"] == "gool" else "masque"
 
     if prof["id"] == "masque1":
-        # Wave 1 races Direct QUIC DE + Asiatech/TCI Reverse DE + Reverse Auto (26 countries) + Reverse CDN Fronting simultaneously!
-        wave1 = [
-            {
-                "id": "m1_rev_de",
-                "label": "MASQUE 1 (DE • ADSL WARP-over-Psiphon)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
-                    "--startup-secs", "55",
-                    "--masque-config", str(work_dir / "aether-m1-rev-de.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_m1_rev_de"),
-                    "--bind", bm,
-                    "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                    "--psiphon-bind", ba,
+        c_rev_de = _prep_cfg("aether-m1-rev-de.toml", "masque")
+        c_rev_any = _prep_cfg("aether-m1-rev-any.toml", "masque")
+        c_h2 = _prep_cfg("aether-m1-h2.toml", "masque")
+        c_rev_cdn = _prep_cfg("aether-m1-rev-cdn.toml", "masque")
+        waves = [
+            (
+                [
+                    {
+                        "id": "m1_rev_de",
+                        "label": "MASQUE 1 (DE • WARP-over-Psiphon)",
+                        "delay": 0.0,
+                        "cfg_path": c_rev_de,
+                        "args_fn": lambda bm, ba, cf=c_rev_de: [
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
+                            "--startup-secs", "65",
+                            "--masque-config", str(cf),
+                            "--psiphon-dir", str(work_dir / "ps_m1_rev_de"),
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                            "--psiphon-bind", ba,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
                 ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "m1_h3_de",
-                "label": "MASQUE 1 (DE • Direct HTTP/3 QUIC)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h3", "--handshake-via", "DE", "--exit-loc", "DE",
-                    "--opener", "auto", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--startup-secs", "28",
-                    "--masque-config", str(work_dir / "aether-m1-h3.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_m1_h3"),
-                    "--bind", bm,
+                68.0,
+            ),
+            (
+                [
+                    {
+                        "id": "m1_rev_any",
+                        "label": "MASQUE 1 (ADSL WARP-over-Psiphon Auto)",
+                        "delay": 0.0,
+                        "cfg_path": c_rev_any,
+                        "args_fn": lambda bm, ba, cf=c_rev_any: [
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
+                            "--startup-secs", "70",
+                            "--masque-config", str(cf),
+                            "--psiphon-dir", str(work_dir / "ps_m1_rev_any"),
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "auto",
+                            "--psiphon-bind", ba,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
+                    {
+                        "id": "m1_h2_direct",
+                        "label": "MASQUE 1 (Direct HTTP/2 Anti-DPI)",
+                        "delay": 0.0,
+                        "cfg_path": c_h2,
+                        "args_fn": lambda bm, _ba, cf=c_h2: [
+                            "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "-4",
+                            "--api-address", "104.18.0.6", "--exit-loc", "!IR",
+                            "--startup-secs", "45",
+                            "--masque-config", str(cf),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
                 ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "m1_rev_any",
-                "label": "MASQUE 1 (ADSL WARP-over-Psiphon Auto)",
-                "delay": 3.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
-                    "--startup-secs", "55",
-                    "--masque-config", str(work_dir / "aether-m1-rev-any.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_m1_rev_any"),
-                    "--bind", bm,
-                    "--psiphon-reverse", "--psiphon-mode", "auto",
-                    "--psiphon-bind", ba,
+                78.0,
+            ),
+            (
+                [
+                    {
+                        "id": "m1_rev_cdn",
+                        "label": "MASQUE 1 (ADSL CDN Fronting Rescue)",
+                        "delay": 0.0,
+                        "cfg_path": c_rev_cdn,
+                        "args_fn": lambda bm, ba, cf=c_rev_cdn: [
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
+                            "--startup-secs", "75",
+                            "--masque-config", str(cf),
+                            "--psiphon-dir", str(work_dir / "ps_m1_rev_cdn"),
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "cdn",
+                            "--psiphon-bind", ba,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
+                    {
+                        "id": "m1_wg_gfw",
+                        "label": "MASQUE 1 (Obfuscated WireGuard GFW)",
+                        "delay": 0.0,
+                        "args_fn": lambda bm, _ba: [
+                            "--wg", "--noize", "gfw", "--turbo", "-4",
+                            "--wg-config", str(work_dir / "aether-m1-wg.toml"),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
                 ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "m1_rev_cdn",
-                "label": "MASQUE 1 (ADSL CDN Fronting Rescue)",
-                "delay": 4.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
-                    "--startup-secs", "58",
-                    "--masque-config", str(work_dir / "aether-m1-rev-cdn.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_m1_rev_cdn"),
-                    "--bind", bm,
-                    "--psiphon-reverse", "--psiphon-mode", "cdn",
-                    "--psiphon-bind", ba,
-                ],
-                "ready_fn": _ready_socks,
-            },
-        ]
-        wave2 = [
-            {
-                "id": "m1_wg_gfw",
-                "label": "MASQUE 1 (DE • Obfuscated WireGuard GFW)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--wg", "--noize", "gfw", "--turbo", "-4",
-                    "--wg-config", str(work_dir / "aether-m1-wg.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_m1_wg"),
-                    "--bind", ba,
-                    "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                    "--psiphon-bind", bm,
-                ],
-                "ready_fn": _ready_psiphon,
-            },
-            {
-                "id": "m1_h2_direct",
-                "label": "MASQUE 1 (Direct HTTP/2 Anti-DPI)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "-4",
-                    "--api-address", "104.18.0.6",
-                    "--startup-secs", "45",
-                    "--masque-config", str(work_dir / "aether-m1-h2.toml"),
-                    "--bind", bm,
-                ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "m1_wg_direct",
-                "label": "MASQUE 1 (Direct Obfuscated WARP)",
-                "delay": 3.0,
-                "args_fn": lambda bm, ba: [
-                    "--wg", "--noize", "gfw", "--turbo", "-4",
-                    "--wg-config", str(work_dir / "aether-m1-wg-direct.toml"),
-                    "--bind", bm,
-                ],
-                "ready_fn": _ready_socks,
-            },
+                82.0,
+            ),
         ]
     elif prof["id"] == "masque2":
-        # Fixed-line Asiatech ADSL & Mokhaberat specialist: ZERO UDP wait, races Reverse DE + Reverse CDN + Reverse Auto + Direct H2 simultaneously!
-        wave1 = [
-            {
-                "id": "m2_rev_de",
-                "label": "MASQUE 2 (DE • ADSL WARP-over-Psiphon)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
-                    "--startup-secs", "55",
-                    "--masque-config", str(work_dir / "aether-m2-rev-de.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_m2_rev_de"),
-                    "--bind", bm,
-                    "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                    "--psiphon-bind", ba,
+        c_rev_de = _prep_cfg("aether-m2-rev-de.toml", "masque")
+        c_rev_any = _prep_cfg("aether-m2-rev-any.toml", "masque")
+        c_h2 = _prep_cfg("aether-m2-h2.toml", "masque")
+        c_rev_cdn = _prep_cfg("aether-m2-rev-cdn.toml", "masque")
+        waves = [
+            (
+                [
+                    {
+                        "id": "m2_rev_de",
+                        "label": "MASQUE 2 (DE • ADSL WARP-over-Psiphon)",
+                        "delay": 0.0,
+                        "cfg_path": c_rev_de,
+                        "args_fn": lambda bm, ba, cf=c_rev_de: [
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
+                            "--startup-secs", "65",
+                            "--masque-config", str(cf),
+                            "--psiphon-dir", str(work_dir / "ps_m2_rev_de"),
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                            "--psiphon-bind", ba,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
                 ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "m2_rev_cdn",
-                "label": "MASQUE 2 (ADSL CDN Fronting Rescue)",
-                "delay": 1.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
-                    "--startup-secs", "58",
-                    "--masque-config", str(work_dir / "aether-m2-rev-cdn.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_m2_rev_cdn"),
-                    "--bind", bm,
-                    "--psiphon-reverse", "--psiphon-mode", "cdn",
-                    "--psiphon-bind", ba,
+                68.0,
+            ),
+            (
+                [
+                    {
+                        "id": "m2_rev_cdn",
+                        "label": "MASQUE 2 (ADSL CDN Fronting Rescue)",
+                        "delay": 0.0,
+                        "cfg_path": c_rev_cdn,
+                        "args_fn": lambda bm, ba, cf=c_rev_cdn: [
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
+                            "--startup-secs", "75",
+                            "--masque-config", str(cf),
+                            "--psiphon-dir", str(work_dir / "ps_m2_rev_cdn"),
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "cdn",
+                            "--psiphon-bind", ba,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
+                    {
+                        "id": "m2_h2_direct",
+                        "label": "MASQUE 2 (Direct HTTP/2 Anti-DPI)",
+                        "delay": 0.0,
+                        "cfg_path": c_h2,
+                        "args_fn": lambda bm, _ba, cf=c_h2: [
+                            "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "--quick-reconnect", "-4",
+                            "--api-address", "104.18.0.6", "--exit-loc", "!IR",
+                            "--startup-secs", "42",
+                            "--masque-config", str(cf),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
                 ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "m2_rev_any",
-                "label": "MASQUE 2 (ADSL WARP-over-Psiphon Auto)",
-                "delay": 2.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
-                    "--startup-secs", "55",
-                    "--masque-config", str(work_dir / "aether-m2-rev-any.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_m2_rev_any"),
-                    "--bind", bm,
-                    "--psiphon-reverse", "--psiphon-mode", "auto",
-                    "--psiphon-bind", ba,
+                82.0,
+            ),
+            (
+                [
+                    {
+                        "id": "m2_rev_any",
+                        "label": "MASQUE 2 (ADSL WARP-over-Psiphon Auto)",
+                        "delay": 0.0,
+                        "cfg_path": c_rev_any,
+                        "args_fn": lambda bm, ba, cf=c_rev_any: [
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
+                            "--startup-secs", "70",
+                            "--masque-config", str(cf),
+                            "--psiphon-dir", str(work_dir / "ps_m2_rev_any"),
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "auto",
+                            "--psiphon-bind", ba,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
+                    {
+                        "id": "m2_wg_gfw",
+                        "label": "MASQUE 2 (Obfuscated WireGuard GFW)",
+                        "delay": 0.0,
+                        "args_fn": lambda bm, _ba: [
+                            "--wg", "--noize", "gfw", "--turbo", "-4",
+                            "--wg-config", str(work_dir / "aether-m2-wg.toml"),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
                 ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "m2_h2_in",
-                "label": "MASQUE 2 (DE • Direct HTTP/2 Anti-DPI)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--api-address", "104.18.0.6",
-                    "--startup-secs", "40",
-                    "--masque-config", str(work_dir / "aether-m2-h2.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_m2_in"),
-                    "--bind", ba,
-                    "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                    "--psiphon-bind", bm,
-                ],
-                "ready_fn": _ready_psiphon,
-            },
-        ]
-        wave2 = [
-            {
-                "id": "m2_wg_gfw",
-                "label": "MASQUE 2 (Obfuscated WireGuard GFW)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--wg", "--noize", "gfw", "--turbo", "-4",
-                    "--wg-config", str(work_dir / "aether-m2-wg.toml"),
-                    "--bind", bm,
-                ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "m2_h2_gfw",
-                "label": "MASQUE 2 (Direct HTTP/2 GFW)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h2", "--fragment", "--noize", "gfw", "--turbo", "-4",
-                    "--api-address", "104.18.0.6",
-                    "--startup-secs", "45",
-                    "--masque-config", str(work_dir / "aether-m2-h2gfw.toml"),
-                    "--bind", bm,
-                ],
-                "ready_fn": _ready_socks,
-            },
+                78.0,
+            ),
         ]
     elif prof["id"] == "psiphon":
+        # Strictly 1 psiphon-tunnel-core at a time so ADSL upload/NAT never saturates!
         reg_args = ["--psiphon-region", region] if region else []
         reg_lbl = region if region else "Auto"
         dir_suffix = region.lower() if region else "auto"
         cdn_reg_args = ["--psiphon-region", region] if region in ("ES", "JP", "SE") else []
-        wave1 = [
-            {
-                "id": "ps_auto",
-                "label": f"Psiphon ({reg_lbl} • Auto)",
-                "delay": 0.0,
-                "args_fn": lambda bm, _ba: [
-                    "--psiphon-only", "--psiphon-mode", "auto",
-                    *reg_args,
-                    "--psiphon-dir", str(work_dir / f"ps_only_{dir_suffix}"),
-                    "--bind", bm,
+        waves = [
+            (
+                [
+                    {
+                        "id": "ps_auto",
+                        "label": f"Psiphon ({reg_lbl} • Auto)",
+                        "delay": 0.0,
+                        "args_fn": lambda bm, _ba: [
+                            "--psiphon-only", "--psiphon-mode", "auto",
+                            *reg_args,
+                            "--psiphon-dir", str(work_dir / f"ps_only_{dir_suffix}"),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_psiphon,
+                    },
                 ],
-                "ready_fn": _ready_psiphon,
-            },
-            {
-                "id": "ps_cdn",
-                "label": "Psiphon (CDN Fronting)",
-                "delay": 3.0,
-                "args_fn": lambda bm, _ba: [
-                    "--psiphon-only", "--psiphon-mode", "cdn",
-                    *cdn_reg_args,
-                    "--psiphon-dir", str(work_dir / "ps_only_cdn"),
-                    "--bind", bm,
+                42.0,
+            ),
+            (
+                [
+                    {
+                        "id": "ps_cdn",
+                        "label": "Psiphon (CDN Fronting)",
+                        "delay": 0.0,
+                        "args_fn": lambda bm, _ba: [
+                            "--psiphon-only", "--psiphon-mode", "cdn",
+                            *cdn_reg_args,
+                            "--psiphon-dir", str(work_dir / "ps_only_cdn"),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_psiphon,
+                    },
                 ],
-                "ready_fn": _ready_psiphon,
-            },
+                48.0,
+            ),
         ]
-        wave2 = [
-            {
-                "id": "ps_h2",
-                "label": f"Psiphon ({reg_lbl} • HTTP/2 Anti-DPI)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--masque", "--h2", "--fragment", "--turbo", "-4",
-                    "--api-address", "104.18.0.6",
-                    "--startup-secs", "40",
-                    "--masque-config", str(work_dir / "aether-ps-h2.toml"),
-                    "--psiphon-dir", str(work_dir / f"ps_h2_{dir_suffix}"),
-                    "--bind", ba,
-                    "--psiphon", "--psiphon-mode", "auto",
-                    *reg_args,
-                    "--psiphon-bind", bm,
+        if region:
+            waves.append((
+                [
+                    {
+                        "id": "ps_any_auto",
+                        "label": "Psiphon (Fastest of 26 Countries)",
+                        "delay": 0.0,
+                        "args_fn": lambda bm, _ba: [
+                            "--psiphon-only", "--psiphon-mode", "auto",
+                            "--psiphon-dir", str(work_dir / "ps_only_auto"),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_psiphon,
+                    },
                 ],
-                "ready_fn": _ready_psiphon,
-            },
-            {
-                "id": "ps_wg",
-                "label": f"Psiphon ({reg_lbl} • Obfuscated WireGuard)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--wg", "--noize", "gfw", "--turbo", "-4",
-                    "--wg-config", str(work_dir / "aether-ps-wg.toml"),
-                    "--psiphon-dir", str(work_dir / f"ps_wg_{dir_suffix}"),
-                    "--bind", ba,
-                    "--psiphon", "--psiphon-mode", "auto",
-                    *reg_args,
-                    "--psiphon-bind", bm,
-                ],
-                "ready_fn": _ready_psiphon,
-            },
-        ]
+                42.0,
+            ))
+        waves.append((
+            [
+                {
+                    "id": "ps_wg",
+                    "label": f"Psiphon ({reg_lbl} • Obfuscated WireGuard)",
+                    "delay": 0.0,
+                    "args_fn": lambda bm, ba: [
+                        "--wg", "--noize", "gfw", "--turbo", "-4",
+                        "--wg-config", str(work_dir / "aether-ps-wg.toml"),
+                        "--psiphon-dir", str(work_dir / f"ps_wg_{dir_suffix}"),
+                        "--bind", ba,
+                        "--psiphon", "--psiphon-mode", "auto",
+                        *reg_args,
+                        "--psiphon-bind", bm,
+                    ],
+                    "ready_fn": _ready_psiphon,
+                },
+            ],
+            55.0,
+        ))
     else:  # gool
-        # Real WireGuard-in-MASQUE: races Asiatech Reverse Auto + Reverse CDN + Direct H3 + Direct H2 simultaneously!
-        wave1 = [
-            {
-                "id": "g_rev_auto",
-                "label": "Gool (ADSL WARP-in-MASQUE Reverse)",
-                "delay": 0.0,
-                "args_fn": lambda bm, ba: [
-                    "--gool", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
-                    "--startup-secs", "58",
-                    "--masque-config", str(work_dir / "aether-gool-rev.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_gool_rev"),
-                    "--bind", bm,
-                    "--psiphon-reverse", "--psiphon-mode", "auto",
-                    "--psiphon-bind", ba,
+        c_rev = _prep_cfg("aether-gool-rev.toml", "gool")
+        c_h3 = _prep_cfg("aether-gool-h3.toml", "gool")
+        c_cdn = _prep_cfg("aether-gool-cdn.toml", "gool")
+        c_h2 = _prep_cfg("aether-gool-h2.toml", "gool")
+        c_mim = _prep_cfg("aether-gool-mim.toml", "masque")
+        waves = [
+            (
+                [
+                    {
+                        "id": "g_rev_auto",
+                        "label": "Gool (ADSL WARP-in-MASQUE Reverse)",
+                        "delay": 0.0,
+                        "cfg_path": c_rev,
+                        "args_fn": lambda bm, ba, cf=c_rev: [
+                            "--gool", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
+                            "--startup-secs", "85",
+                            "--masque-config", str(cf),
+                            "--psiphon-dir", str(work_dir / "ps_gool_rev"),
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "auto",
+                            "--psiphon-bind", ba,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
+                    {
+                        "id": "g_h3_direct",
+                        "label": "Gool (Direct HTTP/3 QUIC)",
+                        "delay": 0.0,
+                        "cfg_path": c_h3,
+                        "args_fn": lambda bm, _ba, cf=c_h3: [
+                            "--gool", "--h3", "--opener", "auto", "--fragment", "--turbo", "--quick-reconnect", "-4",
+                            "--api-address", "104.18.0.6",
+                            "--startup-secs", "35",
+                            "--masque-config", str(cf),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
                 ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "g_rev_cdn",
-                "label": "Gool (ADSL CDN Fronting Rescue)",
-                "delay": 2.0,
-                "args_fn": lambda bm, ba: [
-                    "--gool", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
-                    "--startup-secs", "62",
-                    "--masque-config", str(work_dir / "aether-gool-cdn.toml"),
-                    "--psiphon-dir", str(work_dir / "ps_gool_cdn"),
-                    "--bind", bm,
-                    "--psiphon-reverse", "--psiphon-mode", "cdn",
-                    "--psiphon-bind", ba,
+                95.0,
+            ),
+            (
+                [
+                    {
+                        "id": "g_rev_cdn",
+                        "label": "Gool (ADSL CDN Fronting Rescue)",
+                        "delay": 0.0,
+                        "cfg_path": c_cdn,
+                        "args_fn": lambda bm, ba, cf=c_cdn: [
+                            "--gool", "--h2", "--peer", "162.159.198.2:443", "--turbo", "-4",
+                            "--startup-secs", "85",
+                            "--masque-config", str(cf),
+                            "--psiphon-dir", str(work_dir / "ps_gool_cdn"),
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "cdn",
+                            "--psiphon-bind", ba,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
+                    {
+                        "id": "g_h2_direct",
+                        "label": "Gool (Direct HTTP/2 Fragment)",
+                        "delay": 0.0,
+                        "cfg_path": c_h2,
+                        "args_fn": lambda bm, _ba, cf=c_h2: [
+                            "--gool", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
+                            "--api-address", "104.18.0.6",
+                            "--startup-secs", "45",
+                            "--masque-config", str(cf),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
                 ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "g_h3_direct",
-                "label": "Gool (Direct HTTP/3 QUIC)",
-                "delay": 0.0,
-                "args_fn": lambda bm, _ba: [
-                    "--gool", "--h3", "--opener", "auto", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--api-address", "104.18.0.6",
-                    "--startup-secs", "28",
-                    "--masque-config", str(work_dir / "aether-gool-h3.toml"),
-                    "--bind", bm,
+                95.0,
+            ),
+            (
+                [
+                    {
+                        "id": "g_wg_gfw",
+                        "label": "Gool (Obfuscated WireGuard GFW)",
+                        "delay": 0.0,
+                        "args_fn": lambda bm, _ba: [
+                            "--wg", "--noize", "gfw", "--turbo", "-4",
+                            "--wg-config", str(work_dir / "aether-gool-wg.toml"),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
+                    {
+                        "id": "g_mim_h2",
+                        "label": "Gool (MASQUE-in-MASQUE HTTP/2)",
+                        "delay": 0.0,
+                        "cfg_path": c_mim,
+                        "args_fn": lambda bm, _ba, cf=c_mim: [
+                            "--mim", "--h2", "--fragment", "--turbo", "-4",
+                            "--api-address", "104.18.0.6",
+                            "--startup-secs", "45",
+                            "--masque-config", str(cf),
+                            "--bind", bm,
+                        ],
+                        "ready_fn": _ready_socks,
+                    },
                 ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "g_h2_direct",
-                "label": "Gool (Direct HTTP/2 Fragment)",
-                "delay": 3.0,
-                "args_fn": lambda bm, _ba: [
-                    "--gool", "--h2", "--fragment", "--turbo", "--quick-reconnect", "-4",
-                    "--api-address", "104.18.0.6",
-                    "--startup-secs", "40",
-                    "--masque-config", str(work_dir / "aether-gool-h2.toml"),
-                    "--bind", bm,
-                ],
-                "ready_fn": _ready_socks,
-            },
-        ]
-        wave2 = [
-            {
-                "id": "g_wg_gfw",
-                "label": "Gool (Obfuscated WireGuard GFW)",
-                "delay": 0.0,
-                "args_fn": lambda bm, _ba: [
-                    "--wg", "--noize", "gfw", "--turbo", "-4",
-                    "--wg-config", str(work_dir / "aether-gool-wg.toml"),
-                    "--bind", bm,
-                ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "g_mim_h2",
-                "label": "Gool (MASQUE-in-MASQUE HTTP/2)",
-                "delay": 0.0,
-                "args_fn": lambda bm, _ba: [
-                    "--mim", "--h2", "--fragment", "--turbo", "-4",
-                    "--api-address", "104.18.0.6",
-                    "--startup-secs", "45",
-                    "--masque-config", str(work_dir / "aether-gool-mim.toml"),
-                    "--bind", bm,
-                ],
-                "ready_fn": _ready_socks,
-            },
-            {
-                "id": "g_classic_gfw",
-                "label": "Gool (Classic WARP-in-WARP GFW)",
-                "delay": 3.0,
-                "args_fn": lambda bm, _ba: [
-                    "--gool-classic", "--noize", "gfw", "--turbo", "-4",
-                    "--wg-config", str(work_dir / "aether-gool-classic.toml"),
-                    "--bind", bm,
-                ],
-                "ready_fn": _ready_socks,
-            },
+                55.0,
+            ),
         ]
 
-    # Smart instant-reconnect memory: give the last winning route on this ISP immediate t=0s priority!
-    if last_winner:
-        in_w1 = next((r for r in wave1 if r["id"] == last_winner), None)
-        if in_w1:
-            in_w1["delay"] = 0.0
-        else:
-            in_w2 = next((r for r in wave2 if r["id"] == last_winner), None)
-            if in_w2:
-                promoted = dict(in_w2)
-                promoted["delay"] = 0.0
-                wave1.insert(0, promoted)
+    # Smart instant-reconnect memory: promote the wave containing last_winner to #1 WITHOUT piling 2 Psiphons together
+    # and WITHOUT ever letting a non-DE fallback bypass Wave 1 Germany (DE) on MASQUE 1 / MASQUE 2 (or a user-selected Psiphon region)!
+    allow_promote = (
+        bool(last_winner)
+        and prof["id"] not in ("masque1", "masque2")
+        and not (prof["id"] == "psiphon" and region and last_winner in ("ps_any_auto", "ps_cdn"))
+    )
+    if allow_promote:
+        for wi, (w_racers, _wt) in enumerate(waves):
+            if any(r["id"] == last_winner for r in w_racers):
+                if wi > 0:
+                    waves.insert(0, waves.pop(wi))
+                break
 
     proc: subprocess.Popen | None = None
     win_port = socks_port
     win_id = ""
     last_err = ""
 
-    for wave_idx, (wave, tout) in enumerate(((wave1, 65.0), (wave2, 50.0)), start=1):
+    for wave_idx, (wave, tout) in enumerate(waves, start=1):
         if not wave:
             continue
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("Connection cancelled")
-        log("INFO", f"Starting {prof['name']} wave {wave_idx} ({len(wave)} parallel routes)...")
+        log("INFO", f"Starting {prof['name']} stage {wave_idx}/{len(waves)} ({len(wave)} clean route(s))...")
         proc, win_port, win_id, last_err = _race_aether_wave(
             aether_exe, psiphon_exe, servers_txt, overlay_json, work_dir,
             wave, socks_port, tout, assign_job_fn, log, cancel_event=cancel_event,
@@ -920,11 +1002,14 @@ def start_builtin_helper(
         if proc is not None:
             if win_id:
                 _save_last_winner(work_dir, cache_key, win_id)
+                win_r = next((r for r in wave if r["id"] == win_id), None)
+                if win_r and win_r.get("cfg_path") and prof["id"] != "psiphon":
+                    _save_shared_identity(work_dir, win_r["cfg_path"], id_kind)
             break
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("Connection cancelled")
-        if wave_idx == 1 and wave2:
-            log("WARNING", f"{prof['name']} primary routes unavailable; switching to backup ADSL/GFW routes...")
+        if wave_idx < len(waves):
+            log("WARNING", f"{prof['name']} stage {wave_idx} unavailable; switching cleanly to next route...")
 
     if proc is None:
         raise RuntimeError(f"{prof['name']} failed to connect: {last_err}")

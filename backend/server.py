@@ -642,6 +642,24 @@ class HidiRayApp:
             return {"found": False, "best": None, "top": []}
 
         valid.sort(key=lambda x: x[1])
+        # Verify real end-to-end proxy delay on top 6 TCP candidates when cores are available
+        # so "Find Best" prefers configs that ACTUALLY pass traffic after connecting (not fake open TCP ports)!
+        settings = self.db.get_settings()
+        xray_path = self.downloader.get_core_path("xray", str(settings.get("custom_xray_path") or ""))
+        sb_path = self.downloader.get_core_path("sing-box", str(settings.get("custom_singbox_path") or ""))
+        if (xray_path or sb_path) and len(valid) > 1:
+            shortlist = [c for c in (self.db.get_config(cid) for cid, _ in valid[:6]) if c]
+            if shortlist:
+                test_url = str(settings.get("test_url") or "https://www.gstatic.com/generate_204")
+                real_scores = batch_real_delay(shortlist, xray_path, sb_path, settings, test_url=test_url, timeout=4.5)
+                for cid, rms in real_scores.items():
+                    self.db.update_ping(cid, real_delay=rms)
+                real_valid = sorted([(cid, rms) for cid, rms in real_scores.items() if rms > 0], key=lambda x: x[1])
+                if real_valid:
+                    # Put real-verified servers first!
+                    real_ids = {cid for cid, _ in real_valid}
+                    valid = real_valid + [(cid, ms) for cid, ms in valid if cid not in real_ids]
+
         top_cfgs = []
         for cid, ms in valid[:5]:
             c = self.db.get_config(cid)
@@ -1138,21 +1156,31 @@ def _make_handler(app: HidiRayApp):
                     if not target_cfg:
                         self._send_json({"delay": -1, "error": "No server selected"})
                         return
-                    tun_on = app._is_tun_connected()
+                    # When connected, ALWAYS measure genuine end-to-end delay through the active tunnel
+                    # (never overwrite a valid pre-connect tcp_ping with a broken TUN/auto-node -1!)
+                    if app.core.status == "connected" and app.core.active_http_port:
+                        test_url = str(app.db.get_settings().get("test_url") or "https://www.gstatic.com/generate_204")
+                        real_ms = test_active_delay(app.core.active_http_port, test_url=test_url, timeout=4.5)
+                        if real_ms <= 0:
+                            time.sleep(0.5)
+                            real_ms = test_active_delay(app.core.active_http_port, test_url=test_url, timeout=4.0)
+                        cid = int(target_cfg.get("id") or 0)
+                        if cid > 0 and real_ms > 0:
+                            app.db.update_ping(cid, real_delay=real_ms)
+                        self._send_json({"delay": real_ms, "kind": "real", "id": target_cfg.get("id")})
+                        return
+
                     ms = test_tcp_ping(
                         str(target_cfg.get("address", "")),
                         int(target_cfg.get("port") or 443),
                         timeout=2.8,
-                        tun_active=tun_on,
+                        tun_active=False,
+                        fallback_ip=str(target_cfg.get("resolved_ip") or ""),
+                        sni_hint=str(target_cfg.get("sni") or ""),
                     )
-                    # If TUN mode active and TCP bypass couldn't measure >2ms, measure real end-to-end delay through active proxy!
-                    if tun_on and (ms <= 2) and app.core.status == "connected":
-                        test_url = str(app.db.get_settings().get("test_url") or "https://www.gstatic.com/generate_204")
-                        real_ms = test_active_delay(app.core.active_http_port, test_url=test_url, timeout=5.0)
-                        if real_ms > 0:
-                            ms = real_ms
-                    if target_cfg.get("id"):
-                        app.db.update_ping(int(target_cfg["id"]), tcp_ping=ms)
+                    cid = int(target_cfg.get("id") or 0)
+                    if cid > 0 and ms > 0:
+                        app.db.update_ping(cid, tcp_ping=ms)
                     self._send_json({"delay": ms, "kind": "tcp", "id": target_cfg.get("id")})
                     return
 

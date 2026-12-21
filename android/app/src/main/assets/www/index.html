@@ -370,7 +370,7 @@ const MAP_PINS = {
 };
 const B = window.AndroidBridge;
 let S = {
-  view:"home", cfgTab:"manual", homeSearch:"", version:"2.5.1", author:"DarkManix",
+  view:"home", cfgTab:"manual", homeSearch:"", version:"2.5.2", author:"DarkManix",
   github:"https://github.com/darkmanix138-stack/hidiray",
   state:{status:"disconnected",uptime:0,up_speed:0,down_speed:0,total_up:0,total_down:0,active_builtin_mode:"",active_psiphon_region:""},
   settings:{theme:"emerald",language:"fa",bypass_iran:true,lite_mode:false,selected_builtin_mode:"",psiphon_region:""},
@@ -815,7 +815,7 @@ window.onAndroidEvent = function(ev) {
     if(S.state.status === "connected") {
       S.tpDown.push(Number(S.state.down_speed)||0); if(S.tpDown.length > 36) S.tpDown.shift();
       S.tpUp.push(Number(S.state.up_speed)||0); if(S.tpUp.length > 36) S.tpUp.shift();
-      if(prev !== "connected") setTimeout(() => { if(S.state.status==="connected") B && B.testHealth(); }, 1500);
+      if(prev !== "connected") setTimeout(() => { if(S.state.status==="connected") B && B.testHealth(); }, 2000);
     } else if(prev === "connected") {
       S.tpDown.fill(0); S.tpUp.fill(0); S.health = null;
     }

@@ -74,11 +74,18 @@ class HidiRayVpnService : VpnService() {
 
         fun measureActiveDelay(): Long {
             val core = activeCore ?: return -1L
-            return try {
-                core.measureDelay("https://www.gstatic.com/generate_204")
-            } catch (_: Exception) {
-                -1L
+            val urls = listOf(
+                "https://cp.cloudflare.com/generate_204",
+                "https://www.gstatic.com/generate_204",
+                "http://connectivitycheck.gstatic.com/generate_204"
+            )
+            for (u in urls) {
+                try {
+                    val ms = core.measureDelay(u)
+                    if (ms > 0L) return ms
+                } catch (_: Exception) {}
             }
+            return -1L
         }
     }
 
@@ -176,7 +183,8 @@ class HidiRayVpnService : VpnService() {
         val id: String,
         val delayMs: Long,
         val argsFn: (String, String) -> List<String>,
-        val readyFn: (String) -> String
+        val readyFn: (String) -> String,
+        val cfgFile: File? = null
     )
 
     private class ActiveSlot(
@@ -260,6 +268,51 @@ class HidiRayVpnService : VpnService() {
         }
     }
 
+    private fun seedSharedIdentity(workDir: File, target: File, kind: String) {
+        try {
+            if (target.exists() && target.length() > 200L) return
+            val shared = File(workDir, "aether-$kind-shared.toml")
+            val candidates = mutableListOf(shared)
+            workDir.listFiles()?.forEach { f ->
+                val n = f.name
+                if (f != target && !n.endsWith("-lastconn.toml") && !n.endsWith("-gool.toml") && !n.endsWith("-secondary.toml")) {
+                    if ((kind == "masque" && n.startsWith("aether-m") && n.endsWith(".toml")) ||
+                        (kind == "gool" && n.startsWith("aether-gool") && n.endsWith(".toml"))
+                    ) {
+                        candidates.add(f)
+                    }
+                }
+            }
+            for (cand in candidates) {
+                if (cand.exists() && cand.length() > 200L) {
+                    cand.copyTo(target, overwrite = true)
+                    if (kind == "gool") {
+                        val donorInner = File(workDir, cand.nameWithoutExtension + "-gool.toml")
+                        val tgtInner = File(workDir, target.nameWithoutExtension + "-gool.toml")
+                        if (donorInner.exists() && donorInner.length() > 150L && !tgtInner.exists()) {
+                            donorInner.copyTo(tgtInner, overwrite = true)
+                        }
+                    }
+                    return
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun saveSharedIdentity(workDir: File, winnerCfg: File?, kind: String) {
+        try {
+            if (winnerCfg == null || !winnerCfg.exists() || winnerCfg.length() <= 200L) return
+            val shared = File(workDir, "aether-$kind-shared.toml")
+            winnerCfg.copyTo(shared, overwrite = true)
+            if (kind == "gool") {
+                val winInner = File(workDir, winnerCfg.nameWithoutExtension + "-gool.toml")
+                if (winInner.exists() && winInner.length() > 150L) {
+                    winInner.copyTo(File(workDir, shared.nameWithoutExtension + "-gool.toml"), overwrite = true)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun startBuiltinHelper(mode: String, en: Boolean, psiphonRegion: String = ""): JSONObject {
         val workDir = File(filesDir, "builtin_aether").apply { if (!exists()) mkdirs() }
         val nativeDir = File(applicationInfo.nativeLibraryDir)
@@ -277,6 +330,9 @@ class HidiRayVpnService : VpnService() {
                 environment()["TMPDIR"] = cacheDir.absolutePath
                 environment()["XDG_CONFIG_HOME"] = workDir.absolutePath
                 environment()["SSL_CERT_DIR"] = "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts"
+                environment()["AETHER_MASQUE_H2_KEEPALIVE_SECS"] = "10"
+                environment()["AETHER_MASQUE_H2_KEEPALIVE_TIMEOUT_SECS"] = "25"
+                environment()["AETHER_MASQUE_RECONNECT_SECS"] = "1"
             }
         }
 
@@ -309,167 +365,129 @@ class HidiRayVpnService : VpnService() {
         )
         val readySocks: (String) -> String = { bm -> "socks5 server listening on $bm" }
         val readyPs: (String) -> String = { _ -> "psiphon is ready" }
+        fun prepCfg(name: String, kind: String): File {
+            val f = File(workDir, name)
+            seedSharedIdentity(workDir, f, kind)
+            return f
+        }
 
-        val wave1 = mutableListOf<AetherRacer>()
-        val wave2 = mutableListOf<AetherRacer>()
+        val idKind = if (mode == "gool") "gool" else "masque"
+        // Strictly <= 1 Psiphon process per wave so home ADSL modems and mobile NAT never flood!
+        val waves = mutableListOf<Pair<List<AetherRacer>, Long>>()
 
         when (mode) {
             "masque1" -> {
-                wave1.addAll(listOf(
-                    AetherRacer(
-                        "m1_rev_de", 0L,
-                        { bm, ba ->
-                            revBase + listOf(
-                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "55",
-                                "--masque-config", File(workDir, "aether-m1-rev-de.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_m1_rev_de").absolutePath,
-                                "--bind", bm,
-                                "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                                "--psiphon-bind", ba
-                            )
-                        },
-                        readySocks
-                    ),
-                    AetherRacer(
-                        "m1_h3_de", 0L,
-                        { bm, _ ->
-                            directBase + listOf(
-                                "--masque", "--h3", "--handshake-via", "DE", "--exit-loc", "DE",
-                                "--opener", "auto", "--quick-reconnect", "--startup-secs", "28",
-                                "--masque-config", File(workDir, "aether-m1-h3.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_m1_h3").absolutePath,
-                                "--bind", bm
-                            )
-                        },
-                        readySocks
-                    ),
-                    AetherRacer(
-                        "m1_rev_cdn", 3_500L,
-                        { bm, ba ->
-                            revBase + listOf(
-                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "58",
-                                "--masque-config", File(workDir, "aether-m1-rev-cdn.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_m1_rev_cdn").absolutePath,
-                                "--bind", bm,
-                                "--psiphon-reverse", "--psiphon-mode", "cdn",
-                                "--psiphon-bind", ba
-                            )
-                        },
-                        readySocks
-                    )
-                ))
-                wave2.addAll(listOf(
-                    AetherRacer(
-                        "m1_rev_any", 0L,
-                        { bm, ba ->
-                            revBase + listOf(
-                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "55",
-                                "--masque-config", File(workDir, "aether-m1-rev-any.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_m1_rev_any").absolutePath,
-                                "--bind", bm,
-                                "--psiphon-reverse", "--psiphon-mode", "auto",
-                                "--psiphon-bind", ba
-                            )
-                        },
-                        readySocks
-                    ),
-                    AetherRacer(
-                        "m1_wg_gfw", 0L,
-                        { bm, _ ->
-                            revBase + listOf(
-                                "--wg", "--noize", "gfw",
-                                "--wg-config", File(workDir, "aether-m1-wg.toml").absolutePath,
-                                "--bind", bm
-                            )
-                        },
-                        readySocks
-                    ),
-                    AetherRacer(
-                        "m1_h2_direct", 0L,
-                        { bm, _ ->
-                            directBase + listOf(
-                                "--masque", "--h2", "--noize", "gfw", "--api-address", "104.18.0.6",
-                                "--startup-secs", "45",
-                                "--masque-config", File(workDir, "aether-m1-h2.toml").absolutePath,
-                                "--bind", bm
-                            )
-                        },
-                        readySocks
-                    )
-                ))
+                val cRevDe = prepCfg("aether-m1-rev-de.toml", "masque")
+                val cRevAny = prepCfg("aether-m1-rev-any.toml", "masque")
+                val cH2 = prepCfg("aether-m1-h2.toml", "masque")
+                val cRevCdn = prepCfg("aether-m1-rev-cdn.toml", "masque")
+                waves.add(listOf(
+                    AetherRacer("m1_rev_de", 0L, { bm, ba ->
+                        revBase + listOf(
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "65",
+                            "--masque-config", cRevDe.absolutePath,
+                            "--psiphon-dir", File(workDir, "ps_m1_rev_de").absolutePath,
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                            "--psiphon-bind", ba
+                        )
+                    }, readySocks, cRevDe)
+                ) to 68_000L)
+                waves.add(listOf(
+                    AetherRacer("m1_rev_any", 0L, { bm, ba ->
+                        revBase + listOf(
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "70",
+                            "--masque-config", cRevAny.absolutePath,
+                            "--psiphon-dir", File(workDir, "ps_m1_rev_any").absolutePath,
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "auto",
+                            "--psiphon-bind", ba
+                        )
+                    }, readySocks, cRevAny),
+                    AetherRacer("m1_h2_direct", 0L, { bm, _ ->
+                        directBase + listOf(
+                            "--masque", "--h2", "--noize", "gfw", "--api-address", "104.18.0.6", "--exit-loc", "!IR", "--startup-secs", "45",
+                            "--masque-config", cH2.absolutePath,
+                            "--bind", bm
+                        )
+                    }, readySocks, cH2)
+                ) to 78_000L)
+                waves.add(listOf(
+                    AetherRacer("m1_rev_cdn", 0L, { bm, ba ->
+                        revBase + listOf(
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "75",
+                            "--masque-config", cRevCdn.absolutePath,
+                            "--psiphon-dir", File(workDir, "ps_m1_rev_cdn").absolutePath,
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "cdn",
+                            "--psiphon-bind", ba
+                        )
+                    }, readySocks, cRevCdn),
+                    AetherRacer("m1_wg_gfw", 0L, { bm, _ ->
+                        revBase + listOf(
+                            "--wg", "--noize", "gfw",
+                            "--wg-config", File(workDir, "aether-m1-wg.toml").absolutePath,
+                            "--bind", bm
+                        )
+                    }, readySocks)
+                ) to 82_000L)
             }
             "masque2" -> {
-                wave1.addAll(listOf(
-                    AetherRacer(
-                        "m2_rev_de", 0L,
-                        { bm, ba ->
-                            revBase + listOf(
-                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "55",
-                                "--masque-config", File(workDir, "aether-m2-rev-de.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_m2_rev_de").absolutePath,
-                                "--bind", bm,
-                                "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                                "--psiphon-bind", ba
-                            )
-                        },
-                        readySocks
-                    ),
-                    AetherRacer(
-                        "m2_rev_cdn", 1_500L,
-                        { bm, ba ->
-                            revBase + listOf(
-                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "58",
-                                "--masque-config", File(workDir, "aether-m2-rev-cdn.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_m2_rev_cdn").absolutePath,
-                                "--bind", bm,
-                                "--psiphon-reverse", "--psiphon-mode", "cdn",
-                                "--psiphon-bind", ba
-                            )
-                        },
-                        readySocks
-                    ),
-                    AetherRacer(
-                        "m2_rev_any", 3_500L,
-                        { bm, ba ->
-                            revBase + listOf(
-                                "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "55",
-                                "--masque-config", File(workDir, "aether-m2-rev-any.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_m2_rev_any").absolutePath,
-                                "--bind", bm,
-                                "--psiphon-reverse", "--psiphon-mode", "auto",
-                                "--psiphon-bind", ba
-                            )
-                        },
-                        readySocks
-                    )
-                ))
-                wave2.addAll(listOf(
-                    AetherRacer(
-                        "m2_h2_in", 0L,
-                        { bm, ba ->
-                            directBase + listOf(
-                                "--masque", "--h2", "--api-address", "104.18.0.6", "--startup-secs", "40",
-                                "--masque-config", File(workDir, "aether-m2-h2.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_m2_in").absolutePath,
-                                "--bind", ba,
-                                "--psiphon", "--psiphon-mode", "auto", "--psiphon-region", "DE",
-                                "--psiphon-bind", bm
-                            )
-                        },
-                        readyPs
-                    ),
-                    AetherRacer(
-                        "m2_wg_gfw", 0L,
-                        { bm, _ ->
-                            revBase + listOf(
-                                "--wg", "--noize", "gfw",
-                                "--wg-config", File(workDir, "aether-m2-wg.toml").absolutePath,
-                                "--bind", bm
-                            )
-                        },
-                        readySocks
-                    )
-                ))
+                val cRevDe = prepCfg("aether-m2-rev-de.toml", "masque")
+                val cRevAny = prepCfg("aether-m2-rev-any.toml", "masque")
+                val cH2 = prepCfg("aether-m2-h2.toml", "masque")
+                val cRevCdn = prepCfg("aether-m2-rev-cdn.toml", "masque")
+                waves.add(listOf(
+                    AetherRacer("m2_rev_de", 0L, { bm, ba ->
+                        revBase + listOf(
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "65",
+                            "--masque-config", cRevDe.absolutePath,
+                            "--psiphon-dir", File(workDir, "ps_m2_rev_de").absolutePath,
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "auto", "--psiphon-region", "DE",
+                            "--psiphon-bind", ba
+                        )
+                    }, readySocks, cRevDe)
+                ) to 68_000L)
+                waves.add(listOf(
+                    AetherRacer("m2_rev_cdn", 0L, { bm, ba ->
+                        revBase + listOf(
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "75",
+                            "--masque-config", cRevCdn.absolutePath,
+                            "--psiphon-dir", File(workDir, "ps_m2_rev_cdn").absolutePath,
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "cdn",
+                            "--psiphon-bind", ba
+                        )
+                    }, readySocks, cRevCdn),
+                    AetherRacer("m2_h2_direct", 0L, { bm, _ ->
+                        directBase + listOf(
+                            "--masque", "--h2", "--noize", "gfw", "--quick-reconnect",
+                            "--api-address", "104.18.0.6", "--exit-loc", "!IR", "--startup-secs", "42",
+                            "--masque-config", cH2.absolutePath,
+                            "--bind", bm
+                        )
+                    }, readySocks, cH2)
+                ) to 82_000L)
+                waves.add(listOf(
+                    AetherRacer("m2_rev_any", 0L, { bm, ba ->
+                        revBase + listOf(
+                            "--masque", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "70",
+                            "--masque-config", cRevAny.absolutePath,
+                            "--psiphon-dir", File(workDir, "ps_m2_rev_any").absolutePath,
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "auto",
+                            "--psiphon-bind", ba
+                        )
+                    }, readySocks, cRevAny),
+                    AetherRacer("m2_wg_gfw", 0L, { bm, _ ->
+                        revBase + listOf(
+                            "--wg", "--noize", "gfw",
+                            "--wg-config", File(workDir, "aether-m2-wg.toml").absolutePath,
+                            "--bind", bm
+                        )
+                    }, readySocks)
+                ) to 78_000L)
             }
             "psiphon" -> {
                 val regArgs = if (region.isNotEmpty()) listOf("--psiphon-region", region) else emptyList()
@@ -481,147 +499,117 @@ class HidiRayVpnService : VpnService() {
                     "--perf", "low",
                     "--psiphon-only"
                 )
-                wave1.addAll(listOf(
-                    AetherRacer(
-                        "ps_auto", 0L,
-                        { bm, _ ->
-                            pBase + listOf("--psiphon-mode", "auto") + regArgs + listOf(
-                                "--psiphon-dir", File(workDir, "ps_only_$dirSuffix").absolutePath,
+                waves.add(listOf(
+                    AetherRacer("ps_auto", 0L, { bm, _ ->
+                        pBase + listOf("--psiphon-mode", "auto") + regArgs + listOf(
+                            "--psiphon-dir", File(workDir, "ps_only_$dirSuffix").absolutePath,
+                            "--bind", bm
+                        )
+                    }, readyPs)
+                ) to 42_000L)
+                waves.add(listOf(
+                    AetherRacer("ps_cdn", 0L, { bm, _ ->
+                        pBase + listOf("--psiphon-mode", "cdn") + cdnRegArgs + listOf(
+                            "--psiphon-dir", File(workDir, "ps_only_cdn").absolutePath,
+                            "--bind", bm
+                        )
+                    }, readyPs)
+                ) to 48_000L)
+                if (region.isNotEmpty()) {
+                    waves.add(listOf(
+                        AetherRacer("ps_any_auto", 0L, { bm, _ ->
+                            pBase + listOf(
+                                "--psiphon-mode", "auto",
+                                "--psiphon-dir", File(workDir, "ps_only_auto").absolutePath,
                                 "--bind", bm
                             )
-                        },
-                        readyPs
-                    ),
-                    AetherRacer(
-                        "ps_cdn", 3_000L,
-                        { bm, _ ->
-                            pBase + listOf("--psiphon-mode", "cdn") + cdnRegArgs + listOf(
-                                "--psiphon-dir", File(workDir, "ps_only_cdn").absolutePath,
-                                "--bind", bm
-                            )
-                        },
-                        readyPs
-                    )
-                ))
-                wave2.addAll(listOf(
-                    AetherRacer(
-                        "ps_h2", 0L,
-                        { bm, ba ->
-                            directBase + listOf(
-                                "--masque", "--h2", "--api-address", "104.18.0.6", "--startup-secs", "40",
-                                "--masque-config", File(workDir, "aether-ps-h2.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_h2_$dirSuffix").absolutePath,
-                                "--bind", ba,
-                                "--psiphon", "--psiphon-mode", "auto"
-                            ) + regArgs + listOf("--psiphon-bind", bm)
-                        },
-                        readyPs
-                    ),
-                    AetherRacer(
-                        "ps_wg", 0L,
-                        { bm, ba ->
-                            revBase + listOf(
-                                "--wg", "--noize", "gfw",
-                                "--wg-config", File(workDir, "aether-ps-wg.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_wg_$dirSuffix").absolutePath,
-                                "--bind", ba,
-                                "--psiphon", "--psiphon-mode", "auto"
-                            ) + regArgs + listOf("--psiphon-bind", bm)
-                        },
-                        readyPs
-                    )
-                ))
+                        }, readyPs)
+                    ) to 42_000L)
+                }
+                waves.add(listOf(
+                    AetherRacer("ps_wg", 0L, { bm, ba ->
+                        revBase + listOf(
+                            "--wg", "--noize", "gfw",
+                            "--wg-config", File(workDir, "aether-ps-wg.toml").absolutePath,
+                            "--psiphon-dir", File(workDir, "ps_wg_$dirSuffix").absolutePath,
+                            "--bind", ba,
+                            "--psiphon", "--psiphon-mode", "auto"
+                        ) + regArgs + listOf("--psiphon-bind", bm)
+                    }, readyPs)
+                ) to 55_000L)
             }
             else -> {
-                wave1.addAll(listOf(
-                    AetherRacer(
-                        "g_rev_auto", 0L,
-                        { bm, ba ->
-                            revBase + listOf(
-                                "--gool", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "58",
-                                "--masque-config", File(workDir, "aether-gool-rev.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_gool_rev").absolutePath,
-                                "--bind", bm,
-                                "--psiphon-reverse", "--psiphon-mode", "auto",
-                                "--psiphon-bind", ba
-                            )
-                        },
-                        readySocks
-                    ),
-                    AetherRacer(
-                        "g_rev_cdn", 2_000L,
-                        { bm, ba ->
-                            revBase + listOf(
-                                "--gool", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "62",
-                                "--masque-config", File(workDir, "aether-gool-cdn.toml").absolutePath,
-                                "--psiphon-dir", File(workDir, "ps_gool_cdn").absolutePath,
-                                "--bind", bm,
-                                "--psiphon-reverse", "--psiphon-mode", "cdn",
-                                "--psiphon-bind", ba
-                            )
-                        },
-                        readySocks
-                    ),
-                    AetherRacer(
-                        "g_h3_direct", 0L,
-                        { bm, _ ->
-                            directBase + listOf(
-                                "--gool", "--h3", "--opener", "auto", "--quick-reconnect",
-                                "--api-address", "104.18.0.6", "--startup-secs", "28",
-                                "--masque-config", File(workDir, "aether-gool-h3.toml").absolutePath,
-                                "--bind", bm
-                            )
-                        },
-                        readySocks
-                    )
-                ))
-                wave2.addAll(listOf(
-                    AetherRacer(
-                        "g_h2_direct", 0L,
-                        { bm, _ ->
-                            directBase + listOf(
-                                "--gool", "--h2", "--api-address", "104.18.0.6", "--startup-secs", "40",
-                                "--masque-config", File(workDir, "aether-gool-h2.toml").absolutePath,
-                                "--bind", bm
-                            )
-                        },
-                        readySocks
-                    ),
-                    AetherRacer(
-                        "g_wg_gfw", 0L,
-                        { bm, _ ->
-                            revBase + listOf(
-                                "--wg", "--noize", "gfw",
-                                "--wg-config", File(workDir, "aether-gool-wg.toml").absolutePath,
-                                "--bind", bm
-                            )
-                        },
-                        readySocks
-                    ),
-                    AetherRacer(
-                        "g_mim_h2", 0L,
-                        { bm, _ ->
-                            directBase + listOf(
-                                "--mim", "--h2", "--api-address", "104.18.0.6", "--startup-secs", "45",
-                                "--masque-config", File(workDir, "aether-gool-mim.toml").absolutePath,
-                                "--bind", bm
-                            )
-                        },
-                        readySocks
-                    )
-                ))
+                val cRev = prepCfg("aether-gool-rev.toml", "gool")
+                val cH3 = prepCfg("aether-gool-h3.toml", "gool")
+                val cCdn = prepCfg("aether-gool-cdn.toml", "gool")
+                val cH2 = prepCfg("aether-gool-h2.toml", "gool")
+                val cMim = prepCfg("aether-gool-mim.toml", "masque")
+                waves.add(listOf(
+                    AetherRacer("g_rev_auto", 0L, { bm, ba ->
+                        revBase + listOf(
+                            "--gool", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "85",
+                            "--masque-config", cRev.absolutePath,
+                            "--psiphon-dir", File(workDir, "ps_gool_rev").absolutePath,
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "auto",
+                            "--psiphon-bind", ba
+                        )
+                    }, readySocks, cRev),
+                    AetherRacer("g_h3_direct", 0L, { bm, _ ->
+                        directBase + listOf(
+                            "--gool", "--h3", "--opener", "auto", "--quick-reconnect",
+                            "--api-address", "104.18.0.6", "--startup-secs", "35",
+                            "--masque-config", cH3.absolutePath,
+                            "--bind", bm
+                        )
+                    }, readySocks, cH3)
+                ) to 95_000L)
+                waves.add(listOf(
+                    AetherRacer("g_rev_cdn", 0L, { bm, ba ->
+                        revBase + listOf(
+                            "--gool", "--h2", "--peer", "162.159.198.2:443", "--startup-secs", "85",
+                            "--masque-config", cCdn.absolutePath,
+                            "--psiphon-dir", File(workDir, "ps_gool_cdn").absolutePath,
+                            "--bind", bm,
+                            "--psiphon-reverse", "--psiphon-mode", "cdn",
+                            "--psiphon-bind", ba
+                        )
+                    }, readySocks, cCdn),
+                    AetherRacer("g_h2_direct", 0L, { bm, _ ->
+                        directBase + listOf(
+                            "--gool", "--h2", "--quick-reconnect", "--api-address", "104.18.0.6", "--startup-secs", "45",
+                            "--masque-config", cH2.absolutePath,
+                            "--bind", bm
+                        )
+                    }, readySocks, cH2)
+                ) to 95_000L)
+                waves.add(listOf(
+                    AetherRacer("g_wg_gfw", 0L, { bm, _ ->
+                        revBase + listOf(
+                            "--wg", "--noize", "gfw",
+                            "--wg-config", File(workDir, "aether-gool-wg.toml").absolutePath,
+                            "--bind", bm
+                        )
+                    }, readySocks),
+                    AetherRacer("g_mim_h2", 0L, { bm, _ ->
+                        directBase + listOf(
+                            "--mim", "--h2", "--api-address", "104.18.0.6", "--startup-secs", "45",
+                            "--masque-config", cMim.absolutePath,
+                            "--bind", bm
+                        )
+                    }, readySocks, cMim)
+                ) to 55_000L)
             }
         }
 
-        if (lastWinner.isNotEmpty()) {
-            val idx1 = wave1.indexOfFirst { it.id == lastWinner }
-            if (idx1 >= 0) {
-                wave1[idx1] = wave1[idx1].copy(delayMs = 0L)
-            } else {
-                val idx2 = wave2.indexOfFirst { it.id == lastWinner }
-                if (idx2 >= 0) {
-                    wave1.add(0, wave2[idx2].copy(delayMs = 0L))
-                }
+        val allowPromote = lastWinner.isNotEmpty() &&
+            modeKey !in setOf("masque1", "masque2") &&
+            !(modeKey == "psiphon" && region.isNotEmpty() && lastWinner in setOf("ps_any_auto", "ps_cdn"))
+        if (allowPromote) {
+            val winWaveIdx = waves.indexOfFirst { (rs, _) -> rs.any { it.id == lastWinner } }
+            if (winWaveIdx > 0) {
+                val chosen = waves.removeAt(winWaveIdx)
+                waves.add(0, chosen)
             }
         }
 
@@ -697,6 +685,9 @@ class HidiRayVpnService : VpnService() {
                             connectingProcs.remove(p)
                             cleanupAll(except = s)
                             saveLastWinner(workDir, cacheKey, s.racer.id)
+                            if (mode != "psiphon") {
+                                saveSharedIdentity(workDir, s.racer.cfgFile, idKind)
+                            }
                             return Triple(p, s.drainJob, s.port)
                         } catch (_: Exception) {}
                     }
@@ -713,7 +704,12 @@ class HidiRayVpnService : VpnService() {
             return null
         }
 
-        val win = raceWave(wave1, 65_000L) ?: raceWave(wave2, 50_000L)
+        var win: Triple<Process, Job?, Int>? = null
+        for ((wRacers, wTimeout) in waves) {
+            if (cancelFlag.get()) break
+            win = raceWave(wRacers, wTimeout)
+            if (win != null) break
+        }
         if (win == null || cancelFlag.get()) {
             if (cancelFlag.get()) {
                 throw IllegalStateException(if (en) "Connection cancelled" else "اتصال لغو شد")

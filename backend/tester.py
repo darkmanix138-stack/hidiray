@@ -63,11 +63,40 @@ _IP_UNICAST_IF = 31  # WinSock IPPROTO_IP option to bind socket to physical NIC,
 
 
 def _get_physical_if_index() -> int:
-    """Return the Windows IPv4 interface index of the real physical default gateway NIC (skipping TUN)."""
+    """Return the Windows IPv4 interface index of the real physical/PPPoE default NIC (skipping HidiRayTun & loopback)."""
     if sys.platform != "win32":
         return 0
     try:
         iphlpapi = ctypes.WinDLL("iphlpapi")
+
+        # 1. Identify HidiRayTun (172.19.x.x) and loopback (127.x.x.x) interface indices via GetIpAddrTable
+        class MIB_IPADDRROW(ctypes.Structure):
+            _fields_ = [
+                ("dwAddr", wintypes.DWORD),
+                ("dwIndex", wintypes.DWORD),
+                ("dwMask", wintypes.DWORD),
+                ("dwBCastAddr", wintypes.DWORD),
+                ("dwReasmSize", wintypes.DWORD),
+                ("unused1", wintypes.WORD),
+                ("wType", wintypes.WORD),
+            ]
+
+        excluded_if: set[int] = set()
+        asz = wintypes.DWORD(0)
+        iphlpapi.GetIpAddrTable(None, ctypes.byref(asz), False)
+        if asz.value:
+            abuf = ctypes.create_string_buffer(asz.value)
+            if iphlpapi.GetIpAddrTable(abuf, ctypes.byref(asz), False) == 0:
+                anum = struct.unpack_from("<I", abuf.raw, 0)[0]
+                arow_sz = ctypes.sizeof(MIB_IPADDRROW)
+                for i in range(anum):
+                    off = 4 + i * arow_sz
+                    if off + arow_sz > len(abuf.raw):
+                        break
+                    arow = MIB_IPADDRROW.from_buffer_copy(abuf.raw, off)
+                    ip_s = socket.inet_ntoa(struct.pack("<I", arow.dwAddr))
+                    if ip_s.startswith(("172.19.", "127.")):
+                        excluded_if.add(int(arow.dwIndex))
 
         class MIB_IPFORWARDROW(ctypes.Structure):
             _fields_ = [
@@ -96,20 +125,22 @@ def _get_physical_if_index() -> int:
             return 0
         num = struct.unpack_from("<I", buf.raw, 0)[0]
         row_sz = ctypes.sizeof(MIB_IPFORWARDROW)
-        candidates: list[tuple[int, int]] = []
+        candidates: list[tuple[int, int, int]] = []
         for i in range(num):
             off = 4 + i * row_sz
             if off + row_sz > len(buf.raw):
                 break
             row = MIB_IPFORWARDROW.from_buffer_copy(buf.raw, off)
             if row.dwForwardDest == 0 and row.dwForwardMask == 0:
+                if_i = int(row.dwForwardIfIndex)
                 nh = socket.inet_ntoa(struct.pack("<I", row.dwForwardNextHop))
-                # Skip HidiRayTun (172.19.0.x) and on-link virtual TUN default routes (0.0.0.0)
-                if nh.startswith("172.19.") or nh == "0.0.0.0":
+                if if_i in excluded_if or nh.startswith("172.19."):
                     continue
-                candidates.append((int(row.dwForwardMetric1), int(row.dwForwardIfIndex)))
+                # Prefer non-zero gateway first, while STILL keeping PPPoE ADSL on-link (0.0.0.0) gateways!
+                prio = 0 if nh != "0.0.0.0" else 1
+                candidates.append((prio, int(row.dwForwardMetric1), if_i))
         candidates.sort()
-        return candidates[0][1] if candidates else 0
+        return candidates[0][2] if candidates else 0
     except Exception:
         return 0
 
@@ -157,62 +188,84 @@ def test_tcp_ping(
     samples: int = 2,
     tun_active: bool = False,
     phys_if_index: int | None = None,
+    fallback_ip: str = "",
+    sni_hint: str = "",
 ) -> int:
     """Resolve DNS separately and measure accurate TCP connect RTT in ms (best of samples), or -1.
 
     When Windows TUN mode is active, binds the probe socket to the physical NIC via IP_UNICAST_IF
-    so the TCP SYN bypasses HidiRayTun instead of getting a fake 1ms local SYN-ACK!
+    with graceful fallback (and cached resolved_ip fallback for Iran .ir relay domains), ensuring
+    pings stay consistent both before and after connecting!
     """
     if not host or not port:
         return -1
+    infos = []
     try:
         # Prefer IPv4 when TUN is active so IP_UNICAST_IF applies cleanly
         fam_hint = socket.AF_INET if tun_active else 0
         infos = socket.getaddrinfo(host, int(port), family=fam_hint, type=socket.SOCK_STREAM)
         if not infos and fam_hint:
             infos = socket.getaddrinfo(host, int(port), type=socket.SOCK_STREAM)
-        if not infos:
-            return -1
-        family, socktype, proto, _, sockaddr = infos[0]
     except Exception:
+        infos = []
+    if not infos and fallback_ip:
+        try:
+            infos = socket.getaddrinfo(fallback_ip, int(port), type=socket.SOCK_STREAM)
+        except Exception:
+            infos = []
+    if not infos:
         return -1
-
     if_idx = phys_if_index if phys_if_index is not None else (_get_physical_if_index() if tun_active else 0)
-    target_ip = str(sockaddr[0]) if sockaddr else ""
+    tls_name = (sni_hint or "").strip() or host
 
-    best_ms = -1
-    for _ in range(max(1, samples)):
+    def _single_probe(info: tuple[Any, ...], use_phys: bool, probe_timeout: float) -> int:
+        family, socktype, proto, _, sockaddr = info
+        target_ip = str(sockaddr[0]) if sockaddr else ""
         sock = socket.socket(family, socktype, proto)
-        sock.settimeout(timeout)
+        sock.settimeout(probe_timeout)
         bound_phys = False
-        if tun_active and if_idx and family == socket.AF_INET:
+        if use_phys and tun_active and if_idx and family == socket.AF_INET:
             try:
                 sock.setsockopt(socket.IPPROTO_IP, _IP_UNICAST_IF, socket.htonl(if_idx))
                 bound_phys = True
             except OSError:
                 bound_phys = False
-
         start = time.perf_counter()
         try:
             sock.connect(sockaddr)
             elapsed = max(1, int((time.perf_counter() - start) * 1000))
-            # Guard against fake 1ms local TUN SYN-ACK if physical NIC bypass was unavailable
+            # Guard against fake 1ms local TUN SYN-ACK only when physical NIC bypass was unavailable
             if tun_active and not bound_phys and elapsed <= 3 and _is_non_local_ip(target_ip):
-                tls_ms = _tls_probe_rtt(sock, host, timeout=min(timeout, 2.5))
+                tls_ms = _tls_probe_rtt(sock, tls_name, timeout=min(probe_timeout, 2.5))
                 if tls_ms > 0:
-                    elapsed = tls_ms
-                else:
-                    continue
-            if best_ms == -1 or elapsed < best_ms:
-                best_ms = elapsed
+                    return tls_ms
+                return -2  # Signal fake local TUN SYN-ACK
+            return elapsed
+        except (ConnectionRefusedError, ConnectionResetError):
+            return -3  # Hard refuse — do not waste retries
         except Exception:
-            if best_ms == -1:
-                break  # Don't waste another full timeout on a dead host
+            return -1
         finally:
             try:
                 sock.close()
             except Exception:
                 pass
+
+    best_ms = -1
+    total_attempts = max(1, samples)
+    for attempt in range(total_attempts):
+        # On a transient failure, retry (rotating to a secondary DNS IP if available) so jittery ADSL lines don't falsely return -1
+        info = infos[attempt % len(infos)] if (attempt > 0 and best_ms == -1 and len(infos) > 1) else infos[0]
+        pt = timeout if (attempt == 0 or best_ms > 0) else min(timeout, 2.0)
+        ms = _single_probe(info, use_phys=True, probe_timeout=pt)
+        # If IP_UNICAST_IF failed on PPPoE/strict_route, gracefully retry without binding (HidiRay.exe is direct-bypassed in TUN!)
+        if ms == -1 and tun_active and if_idx:
+            ms = _single_probe(info, use_phys=False, probe_timeout=min(pt, 2.0))
+        if ms > 0:
+            if best_ms == -1 or ms < best_ms:
+                best_ms = ms
+        elif ms in (-2, -3):
+            break
     return best_ms
 
 
@@ -238,6 +291,8 @@ def batch_tcp_ping(
                 2,
                 tun_active,
                 phys_idx,
+                str(c.get("resolved_ip") or ""),
+                str(c.get("sni") or ""),
             ): int(c["id"])
             for c in configs
             if c.get("id") is not None
@@ -295,9 +350,52 @@ def _http_via_local_proxy(port: int, url: str, timeout: float = 5.5, probes: int
     return best
 
 
-def test_active_delay(http_port: int, test_url: str = "https://www.gstatic.com/generate_204", timeout: float = 6.0) -> int:
-    """Measure accurate real HTTPS latency through the currently active local HTTP proxy."""
-    return _http_via_local_proxy(http_port, test_url, timeout=timeout, probes=2)
+def test_active_delay(http_port: int, test_url: str = "https://www.gstatic.com/generate_204", timeout: float = 5.0) -> int:
+    """Measure accurate real HTTPS/HTTP latency through the currently active local proxy using fast parallel probes."""
+    primary_urls: list[str] = []
+    for u in (test_url, "https://cp.cloudflare.com/generate_204", "https://www.gstatic.com/generate_204"):
+        if u and u not in primary_urls:
+            primary_urls.append(u)
+        if len(primary_urls) >= 2:
+            break
+
+    probe_t = min(float(timeout), 4.5)
+    best_ms = -1
+    best_url = ""
+    pool = ThreadPoolExecutor(max_workers=len(primary_urls))
+    try:
+        futs = {
+            pool.submit(_http_via_local_proxy, http_port, u, probe_t, 1): u
+            for u in primary_urls
+        }
+        for fut in as_completed(futs):
+            u = futs[fut]
+            try:
+                ms = fut.result()
+            except Exception:
+                ms = -1
+            if ms > 0:
+                best_ms = ms
+                best_url = u
+                break
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    if best_ms > 0:
+        # If the first probe paid a cold TLS/tunnel handshake penalty (>1100ms), take 1 quick warm-up sample
+        if best_ms > 1100 and best_url:
+            warm = _http_via_local_proxy(http_port, best_url, timeout=min(probe_t, 3.0), probes=1)
+            if 0 < warm < best_ms:
+                best_ms = warm
+        return best_ms
+
+    # Lightweight plain-HTTP fallback if both HTTPS probes failed
+    return _http_via_local_proxy(
+        http_port,
+        "http://connectivitycheck.gstatic.com/generate_204",
+        timeout=min(probe_t, 3.5),
+        probes=1,
+    )
 
 
 def probe_builtin_gateways(tun_active: bool = False) -> dict[str, int]:

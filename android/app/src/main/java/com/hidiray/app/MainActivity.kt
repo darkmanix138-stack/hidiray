@@ -47,7 +47,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_VPN = 101
         private const val REQ_NOTIF = 102
         private const val REQ_INSTALL_UNKNOWN = 103
-        const val APP_VERSION = "2.5.1"
+        const val APP_VERSION = "2.5.2"
         const val GITHUB_URL = "https://github.com/darkmanix138-stack/hidiray"
     }
 
@@ -429,8 +429,21 @@ class MainActivity : AppCompatActivity() {
                 val connected = HidiRayVpnService.status == "connected"
                 if (connected) {
                     activeMs = HidiRayVpnService.measureActiveDelay()
+                    val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 10808))
+                    if (activeMs <= 0L) {
+                        try {
+                            val t0 = System.nanoTime()
+                            val c = (URL("https://cp.cloudflare.com/generate_204").openConnection(proxy) as HttpURLConnection).apply {
+                                connectTimeout = 5000
+                                readTimeout = 5000
+                            }
+                            if (c.responseCode in 200..399) {
+                                activeMs = maxOf(1L, (System.nanoTime() - t0) / 1_000_000L)
+                            }
+                            c.disconnect()
+                        } catch (_: Exception) {}
+                    }
                     try {
-                        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 10808))
                         val conn = (URL("https://cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection).apply {
                             connectTimeout = 6000
                             readTimeout = 6000
@@ -684,15 +697,25 @@ class MainActivity : AppCompatActivity() {
 
         private fun tcpPing(host: String, port: Int): Int {
             if (host.isBlank() || port <= 0) return -1
-            val t0 = System.nanoTime()
-            return try {
-                Socket().use { sock ->
-                    sock.connect(InetSocketAddress(host, port), 2400)
-                }
-                maxOf(1, ((System.nanoTime() - t0) / 1_000_000L).toInt())
+            val addr = try {
+                java.net.InetAddress.getByName(host)
             } catch (_: Exception) {
-                -1
+                return -1
             }
+            var best = -1
+            for (attempt in 0 until 2) {
+                val t0 = System.nanoTime()
+                try {
+                    Socket().use { sock ->
+                        sock.connect(InetSocketAddress(addr, port), 2400)
+                    }
+                    val ms = maxOf(1, ((System.nanoTime() - t0) / 1_000_000L).toInt())
+                    if (best == -1 || ms < best) best = ms
+                } catch (_: Exception) {
+                    if (best == -1) break
+                }
+            }
+            return best
         }
 
         private fun isNewer(latest: String, current: String): Boolean {
