@@ -603,8 +603,8 @@ class HidiRayVpnService : VpnService() {
         }
 
         val allowPromote = lastWinner.isNotEmpty() &&
-            modeKey !in setOf("masque1", "masque2") &&
-            !(modeKey == "psiphon" && region.isNotEmpty() && lastWinner in setOf("ps_any_auto", "ps_cdn"))
+            mode !in setOf("masque1", "masque2") &&
+            !(mode == "psiphon" && region.isNotEmpty() && lastWinner in setOf("ps_any_auto", "ps_cdn"))
         if (allowPromote) {
             val winWaveIdx = waves.indexOfFirst { (rs, _) -> rs.any { it.id == lastWinner } }
             if (winWaveIdx > 0) {
